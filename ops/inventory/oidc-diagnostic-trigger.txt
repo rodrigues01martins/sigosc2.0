@@ -1,1 +1,1 @@
-INV-PREP-02C-EXEC-B autorizado — diagnóstico isolado OIDC
+INV-PREP-02C-C02 autorizado — nova execução do diagnóstico isolado OIDC (base 1bdb56a)
