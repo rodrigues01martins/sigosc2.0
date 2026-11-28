@@ -12,7 +12,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } fro
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ATTRIBUTES, DIAGNOSTIC_AUDIENCE, ISSUER, assertSafeReport, buildReport, decodeClaims, evaluateClaims, main, renderMarkdown, requestToken, validateConfig } from '../../scripts/inventory/oidc-claims-diagnostic.mjs'
+import { ATTRIBUTES, DIAGNOSTIC_AUDIENCE, ISSUER, assertSafeReport, buildReport, decodeClaims, evaluateClaims, expectedImmutableSub, main, renderMarkdown, requestToken, validateConfig } from '../../scripts/inventory/oidc-claims-diagnostic.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SCRIPT = join(HERE, '..', '..', 'scripts', 'inventory', 'oidc-claims-diagnostic.mjs')
@@ -25,7 +25,8 @@ const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
 const VALID = {
   iss: ISSUER,
   aud: DIAGNOSTIC_AUDIENCE,
-  sub: 'repo:rodrigues01martins/sigosc2.0:environment:inv-uxpt-01',
+  // Formato imutável (DEC-INV-PREP-02C-C02), com IDs FICTÍCIOS.
+  sub: `repo:rodrigues01martins@${OWNER_ID}/sigosc2.0@${REPO_ID}:environment:inv-uxpt-01`,
   repository: 'rodrigues01martins/sigosc2.0',
   repository_id: REPO_ID,
   repository_owner_id: OWNER_ID,
@@ -72,7 +73,7 @@ test('OIDC-T01 — atributos esperados: todos PASS', () => {
 })
 
 test('OIDC-T02 — outro repositório é rejeitado (nome e IDs numéricos)', () => {
-  assert.deepEqual(failsOnly(evalWith({ repository: 'terceiro/sigosc2.0', workflow_ref: 'terceiro/sigosc2.0/.github/workflows/inv-uxpt-oidc-diagnostic.yml@refs/heads/develop', sub: 'repo:terceiro/sigosc2.0:environment:inv-uxpt-01' })), ['repository:FAIL', 'sub:FAIL', 'workflow_ref:FAIL', 'workflow_ref_format:FAIL'])
+  assert.deepEqual(failsOnly(evalWith({ repository: 'terceiro/sigosc2.0', workflow_ref: 'terceiro/sigosc2.0/.github/workflows/inv-uxpt-oidc-diagnostic.yml@refs/heads/develop', sub: `repo:terceiro@${OWNER_ID}/sigosc2.0@${REPO_ID}:environment:inv-uxpt-01` })), ['repository:FAIL', 'sub:FAIL', 'workflow_ref:FAIL', 'workflow_ref_format:FAIL'])
   assert.deepEqual(failsOnly(evalWith({ repository_id: '111', repository_owner_id: '222' })), ['repository_id:FAIL', 'repository_owner_id:FAIL'])
   assert.deepEqual(failsOnly(evalWith({ repository_id: undefined })), ['repository_id:FAIL'])
 })
@@ -83,8 +84,8 @@ test('OIDC-T03 — outro branch é rejeitado', () => {
 })
 
 test('OIDC-T04 — outro ambiente (ou ausência de ambiente) é rejeitado, inclusive no sub', () => {
-  assert.deepEqual(failsOnly(evalWith({ environment: 'producao', sub: 'repo:rodrigues01martins/sigosc2.0:environment:producao' })), ['environment:FAIL', 'sub:FAIL'])
-  assert.deepEqual(failsOnly(evalWith({ environment: undefined, sub: 'repo:rodrigues01martins/sigosc2.0:ref:refs/heads/develop' })), ['environment:FAIL', 'sub:FAIL'])
+  assert.deepEqual(failsOnly(evalWith({ environment: 'producao', sub: `repo:rodrigues01martins@${OWNER_ID}/sigosc2.0@${REPO_ID}:environment:producao` })), ['environment:FAIL', 'sub:FAIL'])
+  assert.deepEqual(failsOnly(evalWith({ environment: undefined, sub: `repo:rodrigues01martins@${OWNER_ID}/sigosc2.0@${REPO_ID}:ref:refs/heads/develop` })), ['environment:FAIL', 'sub:FAIL'])
 })
 
 test('OIDC-T05 — outro evento é rejeitado', () => {
@@ -92,7 +93,7 @@ test('OIDC-T05 — outro evento é rejeitado', () => {
 })
 
 test('OIDC-T06 — sub incorreto é detectado mesmo com os demais atributos corretos', () => {
-  for (const sub of ['repo:rodrigues01martins/sigosc2.0:ref:refs/heads/develop', 'repo:rodrigues01martins/sigosc2.0:environment:INV-UXPT-01', 'repo:Rodrigues01martins/sigosc2.0:environment:inv-uxpt-01', '']) {
+  for (const sub of [`repo:rodrigues01martins@${OWNER_ID}/sigosc2.0@${REPO_ID}:ref:refs/heads/develop`, `repo:rodrigues01martins@${OWNER_ID}/sigosc2.0@${REPO_ID}:environment:INV-UXPT-01`, 'repo:rodrigues01martins/sigosc2.0:environment:inv-uxpt-01', '']) {
     assert.deepEqual(failsOnly(evalWith({ sub })), ['sub:FAIL'], sub)
   }
 })
@@ -119,7 +120,8 @@ test('OIDC-T09 — emissor e público: outro emissor ou público do provedor WIF
 
 test('OIDC-T10 — IDs numéricos não configurados: NOT_VERIFIABLE (nunca presumidos)', () => {
   const r = evaluateClaims(VALID, { nowSeconds: NOW_S })
-  assert.deepEqual(failsOnly(r), ['repository_id:NOT_VERIFIABLE', 'repository_owner_id:NOT_VERIFIABLE'])
+  // C02: sem IDs administrativos, o `sub` imutável também não pode ser verificado (nunca PASS).
+  assert.deepEqual(failsOnly(r), ['repository_id:NOT_VERIFIABLE', 'repository_owner_id:NOT_VERIFIABLE', 'sub:NOT_VERIFIABLE'])
   assert.equal(buildReport(r, { now: NOW }).result, 'INCOMPLETE')
 })
 
@@ -222,4 +224,148 @@ test('OIDC-T18 — falha na gravação do relatório não deixa resultado aparen
   writeFileSync(join(out, 'oidc-diagnostic.md'), 'preexistente\n')
   await assert.rejects(main(['--out', out], ENV_OK, { fetch: fakeFetch(fakeJwt()), now: NOW, log: () => {} }), (e) => e.code === 'EEXIST')
   assert.equal(existsSync(join(out, 'oidc-diagnostic.json')), false)
+})
+
+// ------------------------------------------------------------------ C02 — formato imutável do `sub`
+
+const IMMUTABLE = `repo:rodrigues01martins@${OWNER_ID}/sigosc2.0@${REPO_ID}:environment:inv-uxpt-01`
+const subOnly = (sub, opts) => evalWith({ sub }, opts).sub
+
+test('C02-T01 — sub imutável correto: PASS', () => {
+  assert.equal(expectedImmutableSub(REPO_ID, OWNER_ID), IMMUTABLE)
+  assert.equal(subOnly(IMMUTABLE), 'PASS')
+})
+
+test('C02-T02 — sub no formato antigo (somente nomes): FAIL', () => {
+  assert.equal(subOnly('repo:rodrigues01martins/sigosc2.0:environment:inv-uxpt-01'), 'FAIL')
+})
+
+test('C02-T03 — ID do proprietário divergente no sub: FAIL', () => {
+  assert.equal(subOnly(`repo:rodrigues01martins@111111111/sigosc2.0@${REPO_ID}:environment:inv-uxpt-01`), 'FAIL')
+})
+
+test('C02-T04 — ID do repositório divergente no sub: FAIL', () => {
+  assert.equal(subOnly(`repo:rodrigues01martins@${OWNER_ID}/sigosc2.0@222222222:environment:inv-uxpt-01`), 'FAIL')
+  // IDs trocados entre si.
+  assert.equal(subOnly(`repo:rodrigues01martins@${REPO_ID}/sigosc2.0@${OWNER_ID}:environment:inv-uxpt-01`), 'FAIL')
+})
+
+test('C02-T05 — ambiente divergente no sub: FAIL (mesmo com a declaração environment correta)', () => {
+  assert.equal(subOnly(`repo:rodrigues01martins@${OWNER_ID}/sigosc2.0@${REPO_ID}:environment:producao`), 'FAIL')
+})
+
+test('C02-T06 — nome do proprietário divergente: FAIL', () => {
+  assert.equal(subOnly(`repo:terceiro@${OWNER_ID}/sigosc2.0@${REPO_ID}:environment:inv-uxpt-01`), 'FAIL')
+})
+
+test('C02-T07 — nome do repositório divergente: FAIL', () => {
+  assert.equal(subOnly(`repo:rodrigues01martins@${OWNER_ID}/outro-repo@${REPO_ID}:environment:inv-uxpt-01`), 'FAIL')
+})
+
+test('C02-T08 — IDs administrativos ausentes: sub nunca recebe PASS, nem com o sub "certo"', () => {
+  for (const ids of [{ repositoryId: null, ownerId: null }, { repositoryId: REPO_ID, ownerId: null }, { repositoryId: null, ownerId: OWNER_ID }]) {
+    for (const sub of [IMMUTABLE, 'repo:rodrigues01martins/sigosc2.0:environment:inv-uxpt-01']) {
+      assert.equal(evaluateClaims({ ...VALID, sub }, { ...ids, nowSeconds: NOW_S }).sub, 'NOT_VERIFIABLE', JSON.stringify(ids))
+    }
+  }
+  assert.equal(expectedImmutableSub(null, null), null)
+})
+
+test('C02-T09 — IDs administrativos inválidos: configuração recusada; no comparador, nunca PASS', async () => {
+  for (const [name, value] of [['INV_UXPT_EXPECTED_REPOSITORY_ID', 'abc'], ['INV_UXPT_EXPECTED_OWNER_ID', '0123'], ['INV_UXPT_EXPECTED_REPOSITORY_ID', '1458819332/x'], ['INV_UXPT_EXPECTED_OWNER_ID', ' 123']]) {
+    assert.equal(validateConfig({ [name]: value }).reason, 'expected-id-invalid', `${name}=${value}`)
+    const fetchImpl = fakeFetch(fakeJwt())
+    const { code } = await runMain({ ...ENV_OK, [name]: value }, fetchImpl)
+    assert.equal(code, 3)
+    assert.equal(fetchImpl.calls.length, 0, 'nenhum token solicitado com configuração inválida')
+  }
+  for (const [repositoryId, ownerId] of [['abc', OWNER_ID], [REPO_ID, '0123'], [987654321, OWNER_ID]]) {
+    assert.equal(expectedImmutableSub(repositoryId, ownerId), null)
+    assert.equal(evaluateClaims(VALID, { repositoryId, ownerId, nowSeconds: NOW_S }).sub, 'NOT_VERIFIABLE')
+  }
+})
+
+test('C02-T10 — alterações de maiúsculas/minúsculas: FAIL', () => {
+  for (const sub of [IMMUTABLE.toUpperCase(), IMMUTABLE.replace('rodrigues01martins', 'Rodrigues01martins'), IMMUTABLE.replace('sigosc2.0', 'SIGOSC2.0'), IMMUTABLE.replace('inv-uxpt-01', 'INV-UXPT-01'), IMMUTABLE.replace('environment', 'Environment'), IMMUTABLE.replace('repo:', 'REPO:')]) {
+    assert.equal(subOnly(sub), 'FAIL', sub)
+  }
+})
+
+test('C02-T11 — sub vazio, ausente ou não textual: FAIL', () => {
+  for (const sub of ['', undefined, null, 0, 123, true, [IMMUTABLE], { value: IMMUTABLE }]) assert.equal(subOnly(sub), 'FAIL', String(sub))
+})
+
+test('C02-T12 — demais 12 atributos preservados: PASS com o token completo', () => {
+  const r = evalWith({})
+  assert.deepEqual(failsOnly(r), [])
+  const others = ATTRIBUTES.filter((a) => a !== 'sub')
+  assert.equal(others.length, 12)
+  // Trocar o sub para o formato antigo afeta SOMENTE o sub.
+  const old = evalWith({ sub: 'repo:rodrigues01martins/sigosc2.0:environment:inv-uxpt-01' })
+  assert.deepEqual(failsOnly(old), ['sub:FAIL'])
+  assert.ok(others.every((a) => old[a] === 'PASS'))
+})
+
+test('C02-T13 — token fictício completo no formato imutável: código de saída 0', async () => {
+  const { code, files } = await runMain(ENV_OK, fakeFetch(fakeJwt()))
+  assert.equal(code, 0)
+  assert.equal(JSON.parse(files['oidc-diagnostic.json']).attributes.sub, 'PASS')
+})
+
+test('C02-T14 — token fictício com identidade antiga: código de saída 1, somente sub em FAIL', async () => {
+  const { code, files } = await runMain(ENV_OK, fakeFetch(fakeJwt({ ...VALID, sub: 'repo:rodrigues01martins/sigosc2.0:environment:inv-uxpt-01' })))
+  assert.equal(code, 1)
+  const attrs = JSON.parse(files['oidc-diagnostic.json']).attributes
+  assert.deepEqual(Object.entries(attrs).filter(([, v]) => v !== 'PASS').map(([k]) => k), ['sub'])
+})
+
+test('C02-T15 — sem vazamento: token, partes, token de solicitação, sub e IDs não aparecem na saída', async () => {
+  for (const claims of [VALID, { ...VALID, sub: 'repo:rodrigues01martins/sigosc2.0:environment:inv-uxpt-01' }]) {
+    const token = fakeJwt(claims)
+    const { logs, files } = await runMain(ENV_OK, fakeFetch(token))
+    const everything = [...logs, ...Object.values(files)].join('\n')
+    for (const secret of [token, ...token.split('.'), REQUEST_TOKEN, claims.sub, IMMUTABLE, REPO_ID, OWNER_ID, 'rodrigues01martins@', '@' + REPO_ID]) {
+      assert.ok(!everything.includes(secret), 'segredo ou valor ausente da saída')
+    }
+  }
+})
+
+test('C02-T16 — sem Google Cloud e sem Firestore: verificação estática e nenhuma requisição além do emissor', async () => {
+  const code = readFileSync(SCRIPT, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+  assert.ok(!/googleapis|sts\.|iamcredentials|firestore|firebase|google-auth-library|google-github-actions|gcloud/i.test(code))
+  assert.ok(code.includes("DIAGNOSTIC_AUDIENCE = 'sigosc-inv-uxpt-oidc-diagnostic'"), 'público exclusivo preservado')
+  const fetchImpl = fakeFetch(fakeJwt())
+  await runMain(ENV_OK, fetchImpl)
+  assert.equal(fetchImpl.calls.length, 1)
+  assert.equal(new URL(fetchImpl.calls[0].url).hostname, 'emissor.exemplo.invalid')
+  assert.equal(new URL(fetchImpl.calls[0].url).searchParams.get('audience'), 'sigosc-inv-uxpt-oidc-diagnostic')
+})
+
+test('C02-T17 — sufixo adicional, prefixo parcial ou correspondência parcial: FAIL', () => {
+  for (const sub of [
+    `${IMMUTABLE}:job_workflow_ref:x`,
+    `${IMMUTABLE} `,
+    ` ${IMMUTABLE}`,
+    `${IMMUTABLE}\n`,
+    'repo:rodrigues01martins@' + OWNER_ID + '/sigosc2.0@' + REPO_ID,
+    `repo:rodrigues01martins@${OWNER_ID}/sigosc2.0@${REPO_ID}:environment:inv-uxpt-0`,
+    `repo:rodrigues01martins@${OWNER_ID}/sigosc2.0@${REPO_ID}:environment:inv-uxpt-011`,
+    `x${IMMUTABLE}`,
+    IMMUTABLE.slice(0, -1) + '*',
+  ]) {
+    assert.equal(subOnly(sub), 'FAIL', JSON.stringify(sub))
+  }
+})
+
+test('C02-T18 — relatório contém somente os estados permitidos', async () => {
+  const allowed = new Set(['PASS', 'FAIL', 'NOT_VERIFIABLE'])
+  const { INV_UXPT_EXPECTED_REPOSITORY_ID: _r, INV_UXPT_EXPECTED_OWNER_ID: _o, ...withoutIds } = ENV_OK
+  for (const [env, token] of [[ENV_OK, fakeJwt()], [ENV_OK, fakeJwt({ ...VALID, sub: 'x' })], [withoutIds, fakeJwt()], [ENV_OK, 'nao-e-jwt']]) {
+    const { files } = await runMain(env, fakeFetch(token))
+    const report = JSON.parse(files['oidc-diagnostic.json'])
+    assert.ok(Object.values(report.attributes).every((v) => allowed.has(v)))
+    assert.ok(['PASS', 'FAIL', 'INCOMPLETE', 'NOT_VERIFIABLE'].includes(report.result))
+    assert.ok(assertSafeReport(report, files['oidc-diagnostic.md'].trimEnd(), []))
+  }
+  assert.throws(() => assertSafeReport({ ...buildReport(evalWith({}), { now: NOW }), attributes: { ...buildReport(evalWith({}), { now: NOW }).attributes, sub: IMMUTABLE } }, '', []), /report-unexpected-text/)
 })

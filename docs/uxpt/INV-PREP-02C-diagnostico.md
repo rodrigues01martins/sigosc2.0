@@ -20,7 +20,7 @@ São esses os atributos de que dependem a condição do provedor WIF (`github-in
 | --- | --- |
 | `.github/workflows/inv-uxpt-oidc-diagnostic.yml` | Workflow independente: `guard` (sem token) e `oidc-claims` (ambiente `inv-uxpt-01`, `id-token: write`) |
 | `scripts/inventory/oidc-claims-diagnostic.mjs` | Solicita o token ao emissor do GitHub, decodifica as declarações em memória, registra PASS/FAIL/NOT_VERIFIABLE |
-| `tests/inventory-oidc/oidc-claims-diagnostic.test.mjs` | Testes OIDC-T01..T18 (só módulos nativos; também rodam no job, antes do token) |
+| `tests/inventory-oidc/oidc-claims-diagnostic.test.mjs` | Testes OIDC-T01..T18 e C02-T01..T18 (só módulos nativos; também rodam no job, antes do token) |
 | `tests/inventory-oidc/oidc-diagnostic-workflow.test.mjs` | Testes OIDC-W01..W05 (estrutura do workflow e simulação local do `guard`) |
 | `ops/inventory/oidc-diagnostic-trigger.txt` | **Não existe.** Somente em commit próprio, com autorização expressa |
 
@@ -63,7 +63,7 @@ O token é solicitado com o público **exclusivo** `sigosc-inv-uxpt-oidc-diagnos
 | `workflow_ref` | `rodrigues01martins/sigosc2.0/.github/workflows/inv-uxpt-oidc-diagnostic.yml@refs/heads/develop` |
 | `workflow_ref_format` | Mesmo repositório e branch, arquivo em `.github/workflows/`: o formato que a condição WIF compara para `inv-uxpt-01.yml` |
 | `environment` | `inv-uxpt-01` |
-| `sub` | `repo:rodrigues01martins/sigosc2.0:environment:inv-uxpt-01` (modelo padrão do GitHub com ambiente) |
+| `sub` | **Formato imutável (C02):** `repo:rodrigues01martins@<owner_id>/sigosc2.0@<repository_id>:environment:inv-uxpt-01`, com os IDs de `INV_UXPT_EXPECTED_OWNER_ID` / `INV_UXPT_EXPECTED_REPOSITORY_ID`, por igualdade exata. **NOT_VERIFIABLE** sem IDs válidos (nunca PASS). O formato antigo, só com nomes, recebe FAIL (seção 10) |
 | `exp` / `iat` | Validade temporal: não expirado, emitido até 60 s no futuro, vida útil de no máximo 1 h |
 
 | Resultado | Código de saída |
@@ -127,3 +127,80 @@ O novo commit de disparo muda o HEAD do `develop`. Antes do inventário, `INV_UX
 - A ausência de verificação de assinatura é aceitável para um **diagnóstico de formato**; ela não substitui a validação feita pelo Google STS.
 - O ambiente compartilhado com o inventário significa que a aprovação do revisor é o controle humano dos dois workflows; o revisor deve conferir qual workflow está pedindo aprovação.
 - Quem pode enviar commits ao `develop` pode alterar este workflow. Proteções: aprovação humana no ambiente, proteção do branch e público exclusivo, que torna o token inútil no Google.
+
+## 10. Correção C02 — formato imutável do `sub` (DEC-INV-PREP-02C-C02, alternativa A)
+
+### 10.1 Resultado histórico (mantido)
+
+A execução [run 46090119990](https://github.com/rodrigues01martins/sigosc2.0/actions/runs/46090119990), **tentativa 2** (commit de disparo `0caae13`, código de `284f3b6`), terminou com **12 PASS / 1 FAIL** (`sub`). O job `oidc-claims` falhou com código 1.
+
+Este registro é histórico e **não é alterado** pela correção: a versão corrigida **ainda não foi executada** no GitHub Actions.
+
+### 10.2 Divergência e configuração observada
+
+O diagnóstico comparava o `sub` com o formato antigo, só com nomes: `repo:rodrigues01martins/sigosc2.0:environment:inv-uxpt-01`.
+
+Uma consulta administrativa ao endpoint `GET /repos/rodrigues01martins/sigosc2.0/actions/oidc/customization/sub`, feita pelo responsável fora desta sessão, retornou:
+
+```json
+{ "use_default": true, "use_immutable_subject": true, "sub_claim_prefix": "repo:rodrigues01martins@272664247/sigosc2.0@1458819332" }
+```
+
+O repositório emite o `sub` no **formato imutável**, que inclui os IDs do proprietário e do repositório. Isso explica o FAIL histórico: as 12 demais declarações estavam corretas, e só o formato esperado estava desatualizado. Por decisão administrativa, `use_immutable_subject=true` é **preservado**; não se volta ao formato antigo.
+
+### 10.3 Identidade esperada (derivada, não observada)
+
+`repo:rodrigues01martins@272664247/sigosc2.0@1458819332:environment:inv-uxpt-01`
+
+Ela é **derivada** do prefixo informado pela API e do ambiente protegido. Ainda **não foi confirmada** por um token real: o valor bruto do `sub` nunca é registrado, e a confirmação depende de nova execução autorizada.
+
+### 10.4 Alterações no comparador
+
+| Item | Antes | Depois |
+| --- | --- | --- |
+| Construção | `repo:<owner>/<repo>:environment:<env>` | `expectedImmutableSub(repositoryId, ownerId)` → `repo:<owner>@<owner_id>/<repo>@<repository_id>:environment:<env>` |
+| Origem dos IDs | — | Somente `INV_UXPT_EXPECTED_REPOSITORY_ID` / `INV_UXPT_EXPECTED_OWNER_ID`, nunca o token; sem valores alternativos |
+| IDs ausentes ou inválidos | (não usados) | `sub` = **NOT_VERIFIABLE**, nunca PASS. Na execução, IDs inválidos recusam a configuração (código 3) antes de qualquer token |
+| Comparação | Igualdade exata | Igualdade exata, só com texto; sem curingas, prefixo, sufixo ou diferença de maiúsculas; o formato antigo **não** é aceito |
+
+Permanecem inalterados:
+- as demais 12 validações, inclusive `repository_id`, `repository_owner_id` e `environment`, que seguem independentes;
+- o público exclusivo `sigosc-inv-uxpt-oidc-diagnostic`;
+- a solicitação do token;
+- as proteções de saída;
+- os workflows.
+
+Duas situações ficam distintas no relatório:
+- **configuração ausente:** `sub` = NOT_VERIFIABLE e resultado `INCOMPLETE` (código 4);
+- **identidade divergente:** `sub` = FAIL (código 1).
+
+### 10.5 Testes offline
+
+```bash
+node --test tests/inventory-oidc/oidc-claims-diagnostic.test.mjs
+```
+
+```bash
+node --test tests/inventory-oidc/oidc-diagnostic-workflow.test.mjs
+```
+
+Os testes C02-T01..T18 cobrem:
+- `sub` imutável correto;
+- formato antigo;
+- IDs, ambiente, proprietário ou repositório divergentes;
+- IDs ausentes ou inválidos;
+- diferenças de maiúsculas e minúsculas;
+- `sub` vazio, ausente ou não textual;
+- preservação dos 12 atributos;
+- códigos de saída 0 e 1;
+- ausência de vazamento, de Google e de Firestore;
+- sufixos e prefixos parciais;
+- estados permitidos no relatório.
+
+Os testes OIDC-T01..T18 foram adaptados ao formato imutável sem perder asserções. Uma comparação do código anterior com o corrigido, sobre os mesmos tokens fictícios, reproduziu a falha histórica: antes, o imutável dava FAIL e o antigo PASS; depois, o inverso.
+
+### 10.6 Limitações e próximos passos
+
+- **Não executado em GitHub Actions:** confirmar o formato real exige nova execução autorizada. O `guard` exige que o pai do commit de disparo seja `INV_UXPT_OIDC_DIAG_APPROVED_BASE_SHA` e que o commit altere só o arquivo de disparo. Por isso, a nova execução precisa de deliberação própria sobre o SHA revisado e a forma de disparo.
+- **Assinatura não verificada** (`signatureVerified=false`) e **aceitação pelo Google não testada** (`googleCloudAcceptanceTested=false`).
+- **Principal IAM ainda incompatível:** o vínculo `roles/iam.workloadIdentityUser` concedido a `subject/repo:rodrigues01martins/sigosc2.0:environment:inv-uxpt-01` não corresponde ao `sub` imutável. O ajuste é o **C03**, independente deste incremento e **não executado**. Até lá, a impersonação do inventário seria negada (falha segura).

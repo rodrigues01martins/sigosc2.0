@@ -46,7 +46,17 @@ export class DiagnosticError extends Error {
   }
 }
 
-const expectedSub = () => `repo:${EXPECTED.repository}:environment:${EXPECTED.environment}`
+/**
+ * `sub` esperado no FORMATO IMUTÁVEL do GitHub (DEC-INV-PREP-02C-C02, `use_immutable_subject=true`):
+ * `repo:<owner>@<owner_id>/<repo>@<repository_id>:environment:<environment>`.
+ * Os IDs vêm SOMENTE da configuração administrativa (nunca do token). Sem IDs válidos → `null`: o `sub`
+ * não pode ser aprovado. O formato antigo, só com nomes, não é aceito.
+ */
+export function expectedImmutableSub(repositoryId, ownerId) {
+  if (typeof repositoryId !== 'string' || typeof ownerId !== 'string' || !NUMERIC_ID.test(repositoryId) || !NUMERIC_ID.test(ownerId)) return null
+  const [owner, repo] = EXPECTED.repository.split('/')
+  return `repo:${owner}@${ownerId}/${repo}@${repositoryId}:environment:${EXPECTED.environment}`
+}
 const expectedWorkflowRef = (file) => `${EXPECTED.repository}/.github/workflows/${file}@${EXPECTED.ref}`
 
 // ------------------------------------------------------------------ lógica pura
@@ -86,7 +96,9 @@ export function evaluateClaims(claims, { audience = DIAGNOSTIC_AUDIENCE, reposit
   const format = new RegExp(`^${EXPECTED.repository.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\.github/workflows/[A-Za-z0-9._-]+\\.ya?ml@${EXPECTED.ref.replace(/\//g, '\\/')}$`)
   r.workflow_ref_format = typeof claims.workflow_ref === 'string' && format.test(claims.workflow_ref) ? 'PASS' : 'FAIL'
   r.environment = eq(claims.environment, EXPECTED.environment)
-  r.sub = eq(claims.sub, expectedSub())
+  // Igualdade EXATA com o formato imutável; IDs administrativos ausentes ou inválidos → NOT_VERIFIABLE (nunca PASS).
+  const sub = expectedImmutableSub(repositoryId, ownerId)
+  r.sub = sub === null ? 'NOT_VERIFIABLE' : typeof claims.sub === 'string' && claims.sub === sub ? 'PASS' : 'FAIL'
   const exp = claims.exp
   const iat = claims.iat
   const validNumbers = Number.isSafeInteger(exp) && Number.isSafeInteger(iat)
