@@ -69,7 +69,7 @@ jobs:
           [ "$(git rev-parse HEAD)" = "$SHA" ] || fail "checkout diferente do commit de disparo"
           [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = "2" ] || fail "commit de disparo deve ter exatamente um pai (sem merge)"
           [ "$(git rev-parse HEAD^)" = "$APPROVED_BASE" ] || fail "o commit de disparo nao parte do commit revisado do diagnostico"
-          [ "$(git diff --name-only HEAD^ HEAD)" = "ops/inventory/oidc-diagnostic-trigger.txt" ] || fail "o commit de disparo altera outros arquivos (inclusive workflow ou script)"
+          [ "$(git diff --name-only --no-renames HEAD^ HEAD)" = "ops/inventory/oidc-diagnostic-trigger.txt" ] || fail "o commit de disparo altera outros arquivos (inclusive workflow ou script)"
           if [ ! -f ops/inventory/oidc-diagnostic-trigger.txt ] || [ -L ops/inventory/oidc-diagnostic-trigger.txt ]; then fail "o arquivo de disparo deve existir como arquivo comum"; fi
           [ "$(wc -c < ops/inventory/oidc-diagnostic-trigger.txt)" -le 1024 ] || fail "arquivo de disparo acima de 1 KB"
           echo "Commit de disparo validado."
@@ -99,7 +99,7 @@ jobs:
           set -euo pipefail
           [ "$(git rev-parse HEAD)" = "$SHA" ]
           [ "$(git rev-parse HEAD^)" = "$APPROVED_BASE" ]
-          [ "$(git diff --name-only HEAD^ HEAD)" = "ops/inventory/oidc-diagnostic-trigger.txt" ]
+          [ "$(git diff --name-only --no-renames HEAD^ HEAD)" = "ops/inventory/oidc-diagnostic-trigger.txt" ]
 
       - name: Node.js compativel com o projeto
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0

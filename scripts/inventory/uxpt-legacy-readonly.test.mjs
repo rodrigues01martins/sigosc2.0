@@ -551,7 +551,9 @@ test('INV-T13 — workflow: só push em develop no arquivo de disparo; permissõ
   const raw = readFileSync(join(ROOT, '.github', 'workflows', 'inv-uxpt-01.yml'), 'utf8')
   const wf = parseYaml(raw)
   assert.deepEqual(Object.keys(wf.on), ['push'])
-  assert.deepEqual(wf.on.push, { branches: ['develop'], paths: ['ops/inventory/trigger.txt'] })
+  // INV-PREP-02C-C04: o mesmo workflow aceita tambem o disparo EXCLUSIVO da pre-verificacao (modos isolados pelo job `mode`).
+  assert.deepEqual(wf.on.push, { branches: ['develop'], paths: ['ops/inventory/trigger.txt', 'ops/inventory/auth-preflight-trigger.txt'] })
+  assert.equal(wf.jobs.guard.if, "needs.mode.outputs.mode == 'inventory'", 'inventario somente no modo inventario')
   assert.deepEqual(wf.permissions, { contents: 'read' })
   assert.deepEqual(wf.concurrency, { group: 'inv-uxpt-01', 'cancel-in-progress': false })
   assert.deepEqual(wf.jobs.guard.permissions, { contents: 'read' })
@@ -567,7 +569,7 @@ test('INV-T13 — workflow: só push em develop no arquivo de disparo; permissõ
     }
   }
   const guardScript = wf.jobs.guard.steps.map((s) => s.run ?? '').join('\n')
-  for (const check of ['FORCED', 'refs/heads/develop', 'sigorsc-testes', 'INV_UXPT_ENABLED', 'INV_UXPT_WIF_PROVIDER', 'INV_UXPT_SERVICE_ACCOUNT', 'INV_UXPT_APPROVED_BASE_SHA', 'rev-list --parents', 'diff --name-only HEAD^ HEAD', '-L ops/inventory/trigger.txt']) {
+  for (const check of ['FORCED', 'refs/heads/develop', 'sigorsc-testes', 'INV_UXPT_ENABLED', 'INV_UXPT_WIF_PROVIDER', 'INV_UXPT_SERVICE_ACCOUNT', 'INV_UXPT_APPROVED_BASE_SHA', 'rev-list --parents', 'diff --name-only --no-renames HEAD^ HEAD', '-L ops/inventory/trigger.txt']) {
     assert.ok(guardScript.includes(check), `guard verifica: ${check}`)
   }
   const steps = wf.jobs.inventory.steps
@@ -726,4 +728,13 @@ test('INV-T29 — guard (commit): só o arquivo de disparo, sobre a base aprovad
   git(r.dir, 'add', '.')
   git(r.dir, 'commit', '-q', '-m', 'disparo grande')
   assert.notEqual(check(r.dir, r.base).status, 0, 'arquivo grande')
+})
+
+test('INV-T30 — guard: disparo por RENOMEAÇÃO de outro arquivo (que o apagaria) é recusado', () => {
+  const { commit } = guardScripts()
+  const r = repo()
+  mkdirSync(join(r.dir, 'ops', 'inventory'), { recursive: true })
+  git(r.dir, 'mv', 'README.md', 'ops/inventory/trigger.txt')
+  git(r.dir, 'commit', '-q', '-m', 'disparo por renomeacao')
+  assert.notEqual(bash(commit.run, { SHA: git(r.dir, 'rev-parse', 'HEAD'), APPROVED_BASE: r.base }, r.dir).status, 0)
 })

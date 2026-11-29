@@ -147,3 +147,16 @@ test('OIDC-W05 — guard (commit): um pai, pai aprovado, somente o disparo, sem 
   git(r.dir, 'commit', '-q', '-m', 'grande')
   assert.notEqual(check(r.dir, r.base).status, 0, 'arquivo grande')
 })
+
+test('OIDC-W06 — disparo por RENOMEAÇÃO (apaga outro arquivo): recusado no guard e na revalidação', () => {
+  const { commit } = guard()
+  const r = repo()
+  mkdirSync(join(r.dir, 'ops', 'inventory'), { recursive: true })
+  git(r.dir, 'mv', 'scripts/inventory/oidc-claims-diagnostic.mjs', TRIGGER)
+  git(r.dir, 'commit', '-q', '-m', 'disparo por renomeacao do script')
+  const sha = git(r.dir, 'rev-parse', 'HEAD')
+  assert.notEqual(bash(commit, { SHA: sha, APPROVED_BASE: r.base }, r.dir).status, 0, 'guard')
+  const revalidate = WF.jobs['oidc-claims'].steps.find((s) => s.name?.startsWith('Revalidar')).run
+  assert.notEqual(bash(revalidate, { SHA: sha, APPROVED_BASE: r.base }, r.dir).status, 0, 'revalidação')
+  assert.ok(!/git diff --name-only HEAD/.test(RAW) && RAW.includes('git diff --name-only --no-renames HEAD^ HEAD'))
+})

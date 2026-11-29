@@ -12,6 +12,12 @@
 #
 # As verificações deste YAML COMPLEMENTAM — não substituem — as restrições de IAM (papel somente
 # leitura e condição de atributos no provedor de identidade federada).
+#
+# INV-PREP-02C-C04 — MODO DE PRÉ-VERIFICAÇÃO da autenticação federada (sem dados), no MESMO arquivo para
+# preservar o workflow_ref aceito pelo provedor WIF. Disparo próprio: ops/inventory/auth-preflight-trigger.txt
+# (NÃO existe na preparação). O job "mode" classifica o commit de disparo; os modos são mutuamente
+# exclusivos: o disparo da pré-verificação nunca executa "guard"/"inventory", e vice-versa.
+# Procedimento: docs/uxpt/INV-PREP-02C-C04-preverificacao.md.
 
 name: INV-UXPT-01 inventario somente leitura
 
@@ -21,6 +27,7 @@ on:
       - develop
     paths:
       - ops/inventory/trigger.txt
+      - ops/inventory/auth-preflight-trigger.txt
 
 permissions:
   contents: read
@@ -30,8 +37,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Classifica o commit de disparo: "inventory" (somente trigger.txt), "preflight" (somente
+  # auth-preflight-trigger.txt) ou nenhum (falha). Sem credenciais, sem variaveis administrativas.
+  mode:
+    name: Modo do disparo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+    steps:
+      - name: Checkout do commit de disparo (sem credenciais persistidas)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Classificar o disparo
+        id: mode
+        run: |
+          set -euo pipefail
+          files="$(git diff --name-only --no-renames HEAD^ HEAD)"
+          if [ "$files" = "ops/inventory/trigger.txt" ]; then echo "mode=inventory" >> "$GITHUB_OUTPUT"
+          elif [ "$files" = "ops/inventory/auth-preflight-trigger.txt" ]; then echo "mode=preflight" >> "$GITHUB_OUTPUT"
+          else echo "::error::disparo invalido: o commit deve alterar somente um dos arquivos de disparo"; exit 1; fi
+
   guard:
     name: Validacoes sem credenciais
+    needs: mode
+    if: needs.mode.outputs.mode == 'inventory'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -79,7 +115,7 @@ jobs:
           [ "$(git rev-parse HEAD)" = "$SHA" ] || fail "checkout diferente do commit de disparo"
           [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = "2" ] || fail "commit de disparo deve ter exatamente um pai (sem merge)"
           [ "$(git rev-parse HEAD^)" = "$APPROVED_BASE" ] || fail "o commit de disparo nao parte do commit revisado"
-          [ "$(git diff --name-only HEAD^ HEAD)" = "ops/inventory/trigger.txt" ] || fail "o commit de disparo altera outros arquivos"
+          [ "$(git diff --name-only --no-renames HEAD^ HEAD)" = "ops/inventory/trigger.txt" ] || fail "o commit de disparo altera outros arquivos"
           if [ ! -f ops/inventory/trigger.txt ] || [ -L ops/inventory/trigger.txt ]; then fail "o arquivo de disparo deve existir como arquivo comum (exclusao nao dispara)"; fi
           [ "$(wc -c < ops/inventory/trigger.txt)" -le 1024 ] || fail "arquivo de disparo acima de 1 KB"
           echo "Commit de disparo validado."
@@ -111,7 +147,7 @@ jobs:
           set -euo pipefail
           [ "$(git rev-parse HEAD)" = "$SHA" ]
           [ "$(git rev-parse HEAD^)" = "$APPROVED_BASE" ]
-          [ "$(git diff --name-only HEAD^ HEAD)" = "ops/inventory/trigger.txt" ]
+          [ "$(git diff --name-only --no-renames HEAD^ HEAD)" = "ops/inventory/trigger.txt" ]
           [ -f ops/inventory/trigger.txt ] && [ ! -L ops/inventory/trigger.txt ]
 
       - name: Node.js compativel com o projeto
@@ -174,3 +210,139 @@ jobs:
         run: |
           set -euo pipefail
           [ "$RC" = "0" ] || { echo "::error::inventario nao completo ou nao emitido (codigo ${RC:-ausente})"; exit 1; }
+
+  # ------------------------------------------------------------------ INV-PREP-02C-C04: pre-verificacao
+  preflight-guard:
+    name: Pre-verificacao - validacoes sem credenciais
+    needs: mode
+    if: needs.mode.outputs.mode == 'preflight'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Validar repositorio, branch, evento e habilitacao exclusiva
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+          FORCED: ${{ github.event.forced }}
+          PREFLIGHT_ENABLED: ${{ vars.INV_UXPT_AUTH_PREFLIGHT_ENABLED }}
+          INVENTORY_ENABLED: ${{ vars.INV_UXPT_ENABLED }}
+          PROJECT: ${{ vars.INV_UXPT_PROJECT }}
+          WIF_PROVIDER: ${{ vars.INV_UXPT_WIF_PROVIDER }}
+          SERVICE_ACCOUNT: ${{ vars.INV_UXPT_SERVICE_ACCOUNT }}
+          APPROVED_BASE: ${{ vars.INV_UXPT_AUTH_PREFLIGHT_APPROVED_BASE_SHA }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$REPOSITORY" = "rodrigues01martins/sigosc2.0" ] || fail "repositorio nao autorizado"
+          [ "$REF" = "refs/heads/develop" ] || fail "branch nao autorizado"
+          [ "$EVENT" = "push" ] || fail "evento nao autorizado"
+          [ "$FORCED" != "true" ] || fail "push forcado nao e aceito"
+          [ "$PREFLIGHT_ENABLED" = "true" ] || fail "pre-verificacao nao habilitada administrativamente (INV_UXPT_AUTH_PREFLIGHT_ENABLED)"
+          [ "$INVENTORY_ENABLED" != "true" ] || fail "inventario habilitado: a pre-verificacao exige INV_UXPT_ENABLED diferente de true"
+          [ "$PROJECT" = "sigorsc-testes" ] || fail "projeto nao configurado ou diferente de sigorsc-testes (INV_UXPT_PROJECT)"
+          [[ "$WIF_PROVIDER" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]] || fail "provedor de identidade federada ausente ou invalido (INV_UXPT_WIF_PROVIDER)"
+          [[ "$SERVICE_ACCOUNT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]@sigorsc-testes\.iam\.gserviceaccount\.com$ ]] || fail "conta de servico ausente ou fora do projeto (INV_UXPT_SERVICE_ACCOUNT)"
+          [[ "$APPROVED_BASE" =~ ^[0-9a-f]{40}$ ]] || fail "commit revisado da pre-verificacao nao informado (INV_UXPT_AUTH_PREFLIGHT_APPROVED_BASE_SHA)"
+          echo "Contexto da pre-verificacao validado."
+
+      - name: Checkout do commit de disparo (sem credenciais persistidas)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Validar que o disparo altera somente o arquivo de disparo da pre-verificacao
+        env:
+          SHA: ${{ github.sha }}
+          APPROVED_BASE: ${{ vars.INV_UXPT_AUTH_PREFLIGHT_APPROVED_BASE_SHA }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$(git rev-parse HEAD)" = "$SHA" ] || fail "checkout diferente do commit de disparo"
+          [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = "2" ] || fail "commit de disparo deve ter exatamente um pai (sem merge)"
+          [ "$(git rev-parse HEAD^)" = "$APPROVED_BASE" ] || fail "o commit de disparo nao parte do commit revisado da pre-verificacao"
+          [ "$(git diff --name-only --no-renames HEAD^ HEAD)" = "ops/inventory/auth-preflight-trigger.txt" ] || fail "o commit de disparo altera outros arquivos"
+          if [ ! -f ops/inventory/auth-preflight-trigger.txt ] || [ -L ops/inventory/auth-preflight-trigger.txt ]; then fail "o arquivo de disparo deve existir como arquivo comum"; fi
+          [ "$(wc -c < ops/inventory/auth-preflight-trigger.txt)" -le 1024 ] || fail "arquivo de disparo acima de 1 KB"
+          echo "Commit de disparo da pre-verificacao validado."
+
+  auth-preflight:
+    name: Pre-verificacao da autenticacao federada (sem dados)
+    needs: preflight-guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: inv-uxpt-01
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout do commit validado (sem credenciais persistidas)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Revalidar o commit e a base revisada da pre-verificacao
+        env:
+          SHA: ${{ github.sha }}
+          APPROVED_BASE: ${{ vars.INV_UXPT_AUTH_PREFLIGHT_APPROVED_BASE_SHA }}
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$SHA" ]
+          [ "$(git rev-parse HEAD^)" = "$APPROVED_BASE" ]
+          [ "$(git diff --name-only --no-renames HEAD^ HEAD)" = "ops/inventory/auth-preflight-trigger.txt" ]
+          [ -f ops/inventory/auth-preflight-trigger.txt ] && [ ! -L ops/inventory/auth-preflight-trigger.txt ]
+
+      - name: Node.js compativel com o projeto
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.x'
+
+      - name: Dependencias pelo lockfile, sem scripts de instalacao
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Testes offline da pre-verificacao (antes de qualquer autenticacao)
+        run: node --test tests/inventory-preflight/auth-preflight.test.mjs
+
+      # Sem token_format: a action so gera o arquivo de credencial federada (nenhuma chamada ao Google).
+      - name: Arquivo de credencial federada (Workload Identity Federation, sem chave)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0 (runtime node24)
+        with:
+          workload_identity_provider: ${{ vars.INV_UXPT_WIF_PROVIDER }}
+          service_account: ${{ vars.INV_UXPT_SERVICE_ACCOUNT }}
+          project_id: sigorsc-testes
+          create_credentials_file: true
+          export_environment_variables: true
+
+      # Codigos: 0 autenticacao comprovada; 1 alguma etapa FAIL; 2 indeterminado; 3 configuracao recusada.
+      - name: Pre-verificacao (STS + impersonacao; token descartado, nenhum dado lido)
+        id: preflight
+        env:
+          INV_UXPT_PROJECT: ${{ vars.INV_UXPT_PROJECT }}
+          INV_UXPT_SERVICE_ACCOUNT: ${{ vars.INV_UXPT_SERVICE_ACCOUNT }}
+          INV_UXPT_WIF_PROVIDER: ${{ vars.INV_UXPT_WIF_PROVIDER }}
+        run: |
+          set +e
+          node scripts/inventory/auth-preflight.mjs --out "$RUNNER_TEMP/auth-preflight"
+          rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Resumo (somente situacoes por etapa)
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -f "$RUNNER_TEMP/auth-preflight/auth-preflight.md" ]; then cat "$RUNNER_TEMP/auth-preflight/auth-preflight.md" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Resultado (falha se a autenticacao nao for comprovada)
+        if: always()
+        env:
+          RC: ${{ steps.preflight.outputs.rc }}
+        run: |
+          set -euo pipefail
+          [ "$RC" = "0" ] || { echo "::error::pre-verificacao da autenticacao nao aprovada (codigo ${RC:-ausente})"; exit 1; }
