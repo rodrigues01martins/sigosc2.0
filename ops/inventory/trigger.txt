@@ -1,0 +1,1 @@
+INV-UXPT-01 — inventario somente leitura autorizado, execucao unica
