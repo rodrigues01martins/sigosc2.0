@@ -434,13 +434,19 @@ IDs estáveis `modulo.capacidade`. Não existem IDs genéricos (`admin`, `all`, 
 | Gestão de parcerias | `partnerships.view`, `partnerships.create`, `partnerships.edit` (DEC-PAR-001) | — |
 | Plano de Trabalho | `work-plan.view`, `work-plan.edit` (iniciar, editar, finalizar e corrigir — DEC-PT-001); `work-plan.finalize` descontinuada | — |
 | Execução e Monitoramento | `execution.view` | `execution.edit` |
-| Gestão Financeira | `financial.view` | `financial.edit` |
+| Gestão Financeira | `financial.view`, `financial.edit` (DEV-R01-P01; autorização operacional de receitas) | — |
 | Gestão Documental | `documents.view` | `documents.edit` |
 | Prestação de Contas | `accountability.view` | `accountability.edit` |
 
 **Atenção:** o Inventário Funcional V1.0 não está no repositório. As capacidades de **consulta**
 foram as únicas consideradas de semântica segura; todas as demais aguardam especificação a partir
 do Inventário antes de se tornarem concedíveis. O catálogo não concede nada automaticamente.
+
+**DEV-R01-P01 (CT-05):** `financial.edit` passou a ser concedível, com o mesmo identificador. Continua
+independente de `financial.view`, exige concessão individual (o administrador e o delegado não a recebem
+implicitamente) e é negada a vínculos inativos e na suspensão comercial. As pré-condições do futuro cadastro
+de receitas (CT-06) estão em `src/domain/revenuePrerequisites.ts` e `api/_lib/revenuePrerequisites.ts`;
+ainda **não há** endpoint, persistência nem interface de receitas.
 
 ### 8.4 Competências
 

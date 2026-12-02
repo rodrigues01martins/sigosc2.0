@@ -41,7 +41,7 @@ test('Catálogo: IDs estáveis, únicos, por módulo, sem identificadores genér
 test('sanitizePermissions: legado, textos livres e tipos inválidos não concedem nada', () => {
   assert.deepEqual(sanitizePermissions(undefined), [])
   assert.deepEqual(sanitizePermissions('partnerships.view'), [])
-  assert.deepEqual(sanitizePermissions(['admin', 'all', '*', 'financial.edit', 7, null]), []) // DEC-PAR-001: exemplo pendente trocado
+  assert.deepEqual(sanitizePermissions(['admin', 'all', '*', 'execution.edit', 7, null]), []) // DEC-PAR-001 e DEV-R01-P01: exemplo pendente trocado
   assert.deepEqual(sanitizePermissions(['documents.view', 'partnerships.view', 'documents.view']), ['partnerships.view', 'documents.view'])
 })
 
@@ -79,7 +79,7 @@ test('Concessão: permissão válida, alvo ativo, sem autoconcessão; delegado n
   assert.deepEqual(grant(delegate, admin), { allowed: false, reason: 'target-is-administrator' })
   assert.deepEqual(grant(admin, null), { allowed: false, reason: 'target-not-member' })
   assert.deepEqual(grant(admin, member('t2', { status: 'inactive' })), { allowed: false, reason: 'target-not-active' })
-  for (const bad of ['financial.edit', 'admin', 'all', '*', '', 42]) {
+  for (const bad of ['execution.edit', 'admin', 'all', '*', '', 42]) {
     assert.deepEqual(grant(admin, target, bad), { allowed: false, reason: 'invalid-permission' })
   }
   // Revogação de vínculo inativo é permitida (reduz privilégios).
@@ -107,7 +107,39 @@ test('Operação futura exige permissão individual; administrador não tem perm
   assert.equal(evaluate(ctx(op), { kind: 'operate', permission: 'partnerships.view' }).allowed, true)
   assert.deepEqual(evaluate(ctx(op), { kind: 'operate', permission: 'financial.view' }), { allowed: false, reason: 'permission-not-granted' })
   assert.deepEqual(evaluate(ctx(member('admin')), { kind: 'operate', permission: 'partnerships.view' }), { allowed: false, reason: 'permission-not-granted' })
-  assert.deepEqual(evaluate(ctx(op), { kind: 'operate', permission: 'financial.edit' }), { allowed: false, reason: 'invalid-permission' })
+  assert.deepEqual(evaluate(ctx(op), { kind: 'operate', permission: 'execution.edit' }), { allowed: false, reason: 'invalid-permission' })
   // DEC-PAR-001: partnerships.edit é concedível; sem concessão individual, é negada.
   assert.deepEqual(evaluate(ctx(op), { kind: 'operate', permission: 'partnerships.edit' }), { allowed: false, reason: 'permission-not-granted' })
+})
+
+test('DEV-R01-P01 (CT-05) — financial.edit concedível, independente e sem concessão implícita', () => {
+  const entry = PERMISSION_CATALOG.find((p) => p.id === 'financial.edit')
+  assert.equal(entry?.status, 'grantable')
+  assert.equal(entry?.module, 'financial')
+  assert.ok((GRANTABLE_PERMISSIONS as readonly string[]).includes('financial.edit'))
+  assert.deepEqual(sanitizePermissions(['financial.edit']), ['financial.edit'])
+  // Demais pendentes permanecem não concedíveis.
+  for (const id of ['users.invite', 'execution.edit', 'documents.edit', 'accountability.edit']) {
+    assert.equal(PERMISSION_CATALOG.find((p) => p.id === id)?.status, 'pending-specification', id)
+  }
+  const viewer = member('v1', { permissions: ['financial.view'] })
+  const editor = member('e1', { permissions: ['financial.edit'] })
+  const operate = (m: MembershipFacts, o: OrganizationFacts = osc) => evaluate(ctx(m, o), { kind: 'operate', permission: 'financial.edit' })
+  const consult = (m: MembershipFacts) => evaluate(ctx(m), { kind: 'consult', permission: 'financial.view' })
+  // Independência entre view e edit.
+  assert.deepEqual(operate(viewer), { allowed: false, reason: 'permission-not-granted' })
+  assert.deepEqual(consult(editor), { allowed: false, reason: 'permission-not-granted' })
+  assert.deepEqual(operate(editor), { allowed: true, authority: 'member' })
+  // Nenhuma concessão automática: sem permissão individual, administrador e delegado são negados.
+  assert.deepEqual(operate(member('u0')), { allowed: false, reason: 'permission-not-granted' })
+  assert.deepEqual(operate(member('admin')), { allowed: false, reason: 'permission-not-granted' })
+  assert.deepEqual(operate(member('d1', { canManagePermissions: true })), { allowed: false, reason: 'permission-not-granted' })
+  // Vínculo inativo e suspensão comercial.
+  assert.deepEqual(operate(member('e2', { status: 'inactive', permissions: ['financial.edit'] })), { allowed: false, reason: 'membership-inactive' })
+  assert.deepEqual(operate(editor, { ...osc, commercialStatus: 'suspended' }), { allowed: false, reason: 'commercial-suspension' })
+  assert.deepEqual(operate(member('admin', { permissions: ['financial.edit'] }), { ...osc, commercialStatus: 'suspended' }), { allowed: false, reason: 'commercial-suspension' })
+  // Mecanismo de concessão existente: administrador ou delegado concede a alvo ativo.
+  assert.equal(evaluate(ctx(member('admin')), { kind: 'grant-permission', target: member('t1'), permission: 'financial.edit' }).allowed, true)
+  assert.equal(evaluate(ctx(member('d1', { canManagePermissions: true })), { kind: 'grant-permission', target: member('t1'), permission: 'financial.edit' }).allowed, true)
+  assert.deepEqual(evaluate(ctx(member('m1')), { kind: 'grant-permission', target: member('t1'), permission: 'financial.edit' }), { allowed: false, reason: 'not-authorized' })
 })

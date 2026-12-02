@@ -78,7 +78,7 @@ export const PERMISSION_CATALOG = [
   { id: 'execution.edit', module: 'execution', label: 'Registrar execução e monitoramento', status: 'pending-specification' },
 
   { id: 'financial.view', module: 'financial', label: 'Consultar gestão financeira', status: 'grantable' },
-  { id: 'financial.edit', module: 'financial', label: 'Registrar movimentações financeiras', status: 'pending-specification' },
+  { id: 'financial.edit', module: 'financial', label: 'Registrar movimentações financeiras', status: 'grantable' },
 
   { id: 'documents.view', module: 'documents', label: 'Consultar documentos', status: 'grantable' },
   { id: 'documents.edit', module: 'documents', label: 'Incluir e editar documentos', status: 'pending-specification' },
