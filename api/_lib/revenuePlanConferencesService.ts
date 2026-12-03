@@ -136,14 +136,21 @@ const contentRecord = (c: ConferenceContent): Record<string, unknown> =>
   Object.fromEntries(CONFERENCE_CONTENT_FIELDS.map((k) => [k, k === 'supersedes' ? [...c.supersedes] : c[k]]))
 const isoOf = (value: unknown) => (value && typeof (value as { toDate?: unknown }).toDate === 'function' ? (value as { toDate(): Date }).toDate().toISOString() : null)
 
-function view(snap: DocumentSnapshot, facts: ConferenceFacts, all: readonly ConferenceFacts[] | null, entries: readonly VersionTimelineEntry[] | null) {
-  return {
-    id: facts.id, status: facts.status, revision: snap.get('revision'), ...contentRecord(facts),
+function view(snap: DocumentSnapshot, facts: ConferenceFacts, all: readonly ConferenceFacts[] | null, entries: readonly VersionTimelineEntry[] | null, visibility: 'all' | 'finalized') {
+  const common = {
+    id: facts.id, status: facts.status, ...contentRecord(facts),
+    // Somente substituições por conferências CONCLUÍDAS (rascunhos nunca aparecem como relação).
     supersededBy: all ? all.filter((c) => c.status === 'finalized' && c.supersedes.includes(facts.id)).map((c) => c.id).sort() : [],
     revalidation: isFinalized(facts) && entries ? revalidateConference(facts, entries) : null,
-    createdBy: snap.get('createdBy'), createdAt: isoOf(snap.get('createdAt')),
-    updatedBy: snap.get('updatedBy'), updatedAt: isoOf(snap.get('updatedAt')),
+    createdBy: snap.get('createdBy'),
     finalizedBy: snap.get('finalizedBy') ?? null, finalizedAt: isoOf(snap.get('finalizedAt')),
+  }
+  // DEC-AUD-M01-012/B: a modalidade financeira não recebe metadados do histórico de rascunho
+  // (revisão de edição, início e últimas atualizações do rascunho).
+  if (visibility === 'finalized') return common
+  return {
+    ...common, revision: snap.get('revision'), createdAt: isoOf(snap.get('createdAt')),
+    updatedBy: snap.get('updatedBy'), updatedAt: isoOf(snap.get('updatedAt')),
   }
 }
 
@@ -258,14 +265,16 @@ async function consult(deps: ServerDeps, uid: string, query: URLSearchParams): P
     const decision = decideConferenceAccess(ctx, partnership, 'consult')
     if (!decision.allowed) return denied(decision)
     const chain = await readPlanChain(tx, db, oscId, partnershipId)
-    const docs = chain.conferenceDocs
+    // DEC-AUD-M01-012/B: filtragem NO SERVIDOR antes de qualquer leitura de conteúdo; para `financial.view`,
+    // um rascunho é indistinguível de um identificador inexistente (mesmo 404, sem conteúdo nem metadados).
+    const docs = decision.visibility === 'all' ? chain.conferenceDocs : chain.conferenceDocs.filter((d) => d.get('status') === 'finalized')
     const selected = conferenceId === null ? docs : docs.filter((d) => d.id === conferenceId)
     if (conferenceId !== null && selected.length === 0) return json(404, { error: 'not-found' })
     const items = []
     for (const snap of selected.sort((a, b) => (a.id < b.id ? -1 : 1))) {
       const facts = conferenceFacts(snap, oscId, partnershipId)
       if (!facts) return json(409, { error: 'invalid-state' })
-      items.push(view(snap, facts, chain.conferences, chain.entries))
+      items.push(view(snap, facts, chain.conferences, chain.entries, decision.visibility))
     }
     return conferenceId === null ? json(200, { ok: true, items }) : json(200, { ok: true, conference: items[0] })
   }, { readOnly: true })

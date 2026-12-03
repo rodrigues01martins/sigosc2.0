@@ -106,7 +106,9 @@ describe('Conferências — ciclo de vida e autorização (DEC-AUD-M01-002, 003,
     for (const uid of ['writer', 'delegate', 'former', 'stranger', 'adminB']) {
       const r = await create('conf-deny-01', content(), uid)
       assert.equal(r.status, 403, uid + JSON.stringify(r))
-      assert.equal((await confGet(uid, 'oscId=oscA&partnershipId=p1')).status, 403, uid)
+      // C02 (DEC-AUD-M01-012/B): `writer` possui financial.view → consulta permitida (somente concluídas);
+      // a recusa de gerenciamento acima permanece para todos.
+      assert.equal((await confGet(uid, 'oscId=oscA&partnershipId=p1')).status, uid === 'writer' ? 200 : 403, uid)
     }
     const id = ((await create('conf-req-02')).body.conference as { id: string }).id
     await deps.db.doc('oscs/oscA').update({ commercialStatus: 'suspended' })
@@ -381,5 +383,203 @@ describe('Isolamento, segurança e compatibilidade', () => {
     const r = await revenue('writer', 'rev-req-1901', rev())
     assert.equal(r.body.reason, 'legacy-pending')
     assert.equal(r.body.conference, 'conference-required')
+  })
+})
+
+// ===========================================================================
+// DEV-R02-M01-P01-C02 — DEC-AUD-M01-011/B e DEC-AUD-M01-012/B; verificações I-07 e I-09
+// ===========================================================================
+const breakV2 = () => deps.db.doc(P + '/workPlans/v2').update({ registrationStatus: 'in-registration' })
+const refOf = async (r: Awaited<ReturnType<typeof revenue>>) => (await deps.db.doc(P + '/revenues/' + (r.body.revenue as { id: string }).id).get()).get('planReference')
+
+describe('C02 — DEC-AUD-M01-011/B: conferências não aplicáveis', () => {
+  test('C02-R01/R05 não aplicável isolada → bloqueio por ausência de fundamento, sem escrita', async () => {
+    await finalized('c2-req-r01a')
+    await finalized('c2-req-r01b', content({ periodStart: '2026-04-01', periodEnd: '2026-04-30' }))
+    await breakV2()
+    const r = await revenue('writer', 'c2-rev-r0101', rev())
+    assert.deepEqual(r.body, { error: 'plan-version-indeterminate', reason: 'inconsistent', conference: 'conference-required' })
+    assert.equal((await deps.db.collection(P + '/revenues').get()).size, 0)
+  })
+
+  test('C02-R02 não aplicável + aplicável → resolve pela aplicável e referencia somente ela', async () => {
+    const na = await finalized('c2-req-r02a')
+    await breakV2()
+    const ok = await finalized('c2-req-r02b', content({ workPlanId: 'original', justification: 'Nova conferência após reabertura da v2' }))
+    const r = await revenue('writer', 'c2-rev-r0201', rev())
+    assert.equal(r.status, 201, JSON.stringify(r))
+    assert.deepEqual(await refOf(r), { workPlanId: 'original', basis: 'conference', conferenceIds: [ok] })
+    const [ev] = await events('revenue-created')
+    assert.deepEqual(ev?.conferenceIds, [ok])
+    assert.ok(!(ev?.conferenceIds as string[]).includes(na))
+  })
+
+  test('C02-R03 duas aplicáveis incompatíveis (estado gravado) → conflito; nunca a mais recente', async () => {
+    const a = await finalized('c2-req-r03a', content({ workPlanId: 'original' }))
+    const snap = await deps.db.doc(P + '/revenuePlanConferences/' + a).get()
+    const twin = 'rpc_' + 'f'.repeat(64)
+    await deps.db.doc(P + '/revenuePlanConferences/' + twin).set({ ...snap.data(), id: twin, workPlanId: 'v2' })
+    const r = await revenue('writer', 'c2-rev-r0301', rev())
+    assert.equal(r.body.conference, 'conference-conflict')
+  })
+
+  test('C02-R04 aplicável + indeterminada relevante → bloqueio preventivo', async () => {
+    await finalized('c2-req-r04a') // v2, retrato sem v3
+    await deps.db.doc(P + '/workPlans/v2').update({ 'activation.status': 'superseded' })
+    await deps.db.doc(P + '/workPlans/v3').set(plan('oscA', 'p1', 'v3', { origin: { sequence: 3, previousWorkPlanId: 'v2' }, activation: { status: 'active' }, formalAct: { type: 'termo-aditivo', actDate: '2026-05-01', effectiveDate: '2026-05-01' } }))
+    const c = await finalized('c2-req-r04c', content({ workPlanId: 'v2', justification: 'Reconferência com v3 na cadeia' }))
+    const list = await confGet('admin', 'oscId=oscA&partnershipId=p1')
+    assert.deepEqual((list.body.items as Body[]).map((x) => x.revalidation).sort(), ['applicable', 'indeterminate'])
+    const r = await revenue('writer', 'c2-rev-r0401', rev())
+    assert.equal(r.body.conference, 'conference-indeterminate')
+    // Substituindo a indeterminada, a aplicável passa a fundamentar sozinha.
+    const sub = await finalized('c2-req-r04d', content({ workPlanId: 'v2', supersedes: [((list.body.items as Body[]).find((x) => x.revalidation === 'indeterminate') as Body).id as string] }))
+    const ok = await revenue('writer', 'c2-rev-r0402', rev())
+    assert.equal(ok.status, 201, JSON.stringify(ok))
+    assert.deepEqual((await refOf(ok)).conferenceIds, [c, sub].sort())
+  })
+
+  test('C02-R07 versão determinada automaticamente: conferência histórica não aplicável não interfere', async () => {
+    await finalized('c2-req-r07')
+    await deps.db.doc(P + '/workPlans/v2').delete()
+    await deps.db.doc(P + '/workPlans/original').update({ activation: null })
+    const r = await revenue('writer', 'c2-rev-r0701', rev())
+    assert.equal(r.status, 201, JSON.stringify(r))
+    assert.deepEqual(await refOf(r), { workPlanId: 'original', basis: 'before-first-alteration', conferenceIds: [] })
+  })
+
+  test('C02-R08 histórico e idempotência: vínculo original preservado; reenvio não duplica', async () => {
+    const a = await finalized('c2-req-r08')
+    const first = await revenue('writer', 'c2-rev-r0801', rev())
+    assert.equal(first.status, 201)
+    await breakV2()
+    const replay = await revenue('writer', 'c2-rev-r0801', rev())
+    assert.equal(replay.status, 200, JSON.stringify(replay))
+    assert.deepEqual(replay.body.revenue, first.body.revenue)
+    assert.deepEqual(await refOf(first), { workPlanId: 'v2', basis: 'conference', conferenceIds: [a] })
+    assert.equal((await revenue('writer', 'c2-rev-r0802', rev())).body.conference, 'conference-required')
+    assert.equal((await deps.db.collection(P + '/revenues').get()).size, 1)
+  })
+})
+
+describe('C02 — DEC-AUD-M01-012/B: consulta de conferências', () => {
+  const addMember = (uid: string, permissions: string[], extra: Body = {}, osc = 'oscA') => deps.db.doc(`oscs/${osc}/members/${uid}`).set(member(uid, osc, { permissions, ...extra }))
+  async function scenario() {
+    await addMember('viewer', ['financial.view'])
+    await addMember('editonly', ['financial.edit'])
+    await addMember('plain', [])
+    await addMember('formerViewer', ['financial.view'], { status: 'inactive' })
+    await addMember('viewerB', ['financial.view'], {}, 'oscB')
+    const fin = await finalized('c2-req-a-fin')
+    const draft = ((await create('c2-req-a-draft', content({ supersedes: [fin], justification: 'RASCUNHO-SIGILOSO' }))).body.conference as { id: string }).id
+    return { fin, draft }
+  }
+  const list = (uid: string, p = 'p1') => confGet(uid, 'oscId=oscA&partnershipId=' + p)
+  const one = (uid: string, id: string, p = 'p1') => confGet(uid, 'oscId=oscA&partnershipId=' + p + '&conferenceId=' + id)
+
+  test('C02-A01 administrador consulta rascunhos e concluídas', async () => {
+    const { fin, draft } = await scenario()
+    assert.deepEqual(((await list('admin')).body.items as Body[]).map((x) => x.id).sort(), [fin, draft].sort())
+    assert.equal(((await one('admin', draft)).body.conference as Body).justification, 'RASCUNHO-SIGILOSO')
+    assert.equal(typeof ((await one('admin', fin)).body.conference as Body).revision, 'number')
+  })
+
+  test('C02-A02/A03/A04/A13 financial.view: só concluídas; rascunho indistinguível de inexistente; sem metadados de rascunho', async () => {
+    const { fin, draft } = await scenario()
+    const l = await list('viewer')
+    assert.equal(l.status, 200)
+    const items = l.body.items as Body[]
+    assert.deepEqual(items.map((x) => x.id), [fin])
+    const c = items[0] as Body
+    for (const k of ['workPlanId', 'periodStart', 'periodEnd', 'documentaryStatus', 'justification', 'documentReference', 'supersedes', 'supersededBy', 'revalidation', 'finalizedBy', 'finalizedAt']) assert.ok(k in c, k)
+    for (const k of ['revision', 'createdAt', 'updatedAt', 'updatedBy']) assert.ok(!(k in c), k)
+    // O rascunho que referencia a concluída não aparece como relação de substituição.
+    assert.deepEqual(c.supersededBy, [])
+    const direct = await one('viewer', draft)
+    const missing = await one('viewer', 'rpc_' + '0'.repeat(64))
+    assert.deepEqual(direct, missing)
+    assert.deepEqual(direct, { status: 404, body: { error: 'not-found' } })
+    assert.ok(!JSON.stringify(l.body).includes('RASCUNHO-SIGILOSO'))
+    assert.equal(((await one('viewer', fin)).body.conference as Body).id, fin)
+  })
+
+  test('C02-A05/A06/A07/A08 financial.edit isolado, sem permissão e inativo: negados; view+edit consulta mas não gerencia', async () => {
+    const { fin } = await scenario()
+    assert.deepEqual((await list('editonly')).body, { error: 'forbidden', reason: 'permission-not-granted' })
+    assert.deepEqual((await list('plain')).body, { error: 'forbidden', reason: 'permission-not-granted' })
+    assert.deepEqual((await list('formerViewer')).body, { error: 'forbidden', reason: 'membership-inactive' })
+    assert.deepEqual(((await list('writer')).body.items as Body[]).map((x) => x.id), [fin]) // view+edit
+    assert.equal((await create('c2-req-a06', content(), 'writer')).body.reason, 'not-administrator')
+  })
+
+  test('C02-A09 suspensão comercial: administrador consulta sem escrita; demais não consultam', async () => {
+    const { draft } = await scenario()
+    await deps.db.doc('oscs/oscA').update({ commercialStatus: 'suspended' })
+    assert.equal((await list('admin')).status, 200)
+    assert.equal((await finalize(draft, 'c2-fin-a09')).body.reason, 'commercial-suspension')
+    assert.equal((await create('c2-req-a09', content())).body.reason, 'commercial-suspension')
+    assert.deepEqual((await list('viewer')).body, { error: 'forbidden', reason: 'commercial-suspension' })
+  })
+
+  test('C02-A10/A11 sem acesso cruzado entre OSCs e parcerias', async () => {
+    const { fin } = await scenario()
+    assert.equal((await list('viewerB')).status, 403)
+    assert.equal((await confGet('viewerB', 'oscId=oscB&partnershipId=p1')).status, 200)
+    assert.deepEqual(((await confGet('viewerB', 'oscId=oscB&partnershipId=p1')).body.items as Body[]), [])
+    const p2 = await finalized('c2-req-a11', content(), 'p2')
+    assert.deepEqual(((await list('viewer', 'p2')).body.items as Body[]).map((x) => x.id), [p2])
+    assert.deepEqual(await one('viewer', p2), { status: 404, body: { error: 'not-found' } })
+    assert.deepEqual(await one('viewer', fin, 'p2'), { status: 404, body: { error: 'not-found' } })
+  })
+
+  test('C02-A12 administrador substituído: perde a modalidade administrativa; leitura depende das permissões mantidas', async () => {
+    const { fin, draft } = await scenario()
+    await deps.db.doc('oscs/oscA').update({ administratorUid: 'plain' })
+    assert.deepEqual((await list('admin')).body, { error: 'forbidden', reason: 'permission-not-granted' })
+    assert.equal((await finalize(draft, 'c2-fin-a12')).body.reason, 'not-administrator')
+    await addMember('admin', ['financial.view'])
+    assert.deepEqual(((await list('admin')).body.items as Body[]).map((x) => x.id), [fin])
+    // O novo administrador (sem permissões financeiras) consulta tudo, inclusive rascunhos.
+    assert.equal(((await list('plain')).body.items as Body[]).length, 2)
+  })
+
+  test('C02-A14 POST de não administradores continua recusado (criar, editar, concluir)', async () => {
+    const { fin, draft } = await scenario()
+    for (const uid of ['viewer', 'writer', 'editonly', 'delegate', 'plain']) {
+      assert.equal((await create('c2-req-a14-' + uid, content(), uid)).body.reason, 'not-administrator', uid)
+      assert.equal((await conf(uid, { action: 'update', oscId: 'oscA', partnershipId: 'p1', conferenceId: draft, requestId: 'c2-upd-a14-' + uid, expectedRevision: 1, data: content() })).body.reason, 'not-administrator', uid)
+      assert.equal((await finalize(draft, 'c2-fin-a14-' + uid, 1, uid)).body.reason, 'not-administrator', uid)
+    }
+    assert.equal((await deps.db.doc(P + '/revenuePlanConferences/' + draft).get()).get('status'), 'draft')
+    assert.equal((await deps.db.doc(P + '/revenuePlanConferences/' + fin).get()).get('revision'), 2)
+  })
+})
+
+describe('C02 — verificações técnicas I-07 e I-09', () => {
+  test('C02-I07 intervalo futuro de conferência não autoriza receita com data futura', async () => {
+    await finalized('c2-req-i07', content({ periodStart: '2026-11-01', periodEnd: '2027-03-31' }))
+    const r = await revenue('writer', 'c2-rev-i0701', rev({ receivedOn: '2027-01-10' }))
+    assert.equal(r.status, 422)
+    assert.equal((r.body.fields as Body).receivedOn, 'in-future')
+    // Data passada dentro do mesmo intervalo segue o fluxo financeiro normal (fora do período exige justificativa).
+    assert.equal(((await revenue('writer', 'c2-rev-i0702', rev({ receivedOn: '2026-12-02' }))).body.fields as Body).exceptionJustification, 'required')
+  })
+
+  test('C02-I09 integridade: digest cobre só a cadeia; demais campos dependem do acesso exclusivo do servidor (risco residual caracterizado)', async () => {
+    const id = await finalized('c2-req-i09')
+    const ref = deps.db.doc(P + '/revenuePlanConferences/' + id)
+    const original = (await ref.get()).data() as Body
+    // (1) Protegido por digest: retrato da cadeia adulterado → falha fechada.
+    await ref.set({ ...original, chainSnapshot: [(original.chainSnapshot as Body[])[0]] })
+    assert.equal((await revenue('writer', 'c2-rev-i0901', rev())).body.error, 'invalid-conference-state')
+    // (2) Protegido por validação autoritativa: vínculo OSC/parceria divergente → falha fechada.
+    await ref.set({ ...original, oscId: 'oscB' })
+    assert.equal((await revenue('writer', 'c2-rev-i0902', rev())).body.error, 'invalid-conference-state')
+    await ref.set({ ...original, status: 'draft' })
+    assert.equal((await revenue('writer', 'c2-rev-i0903', rev())).body.error, 'invalid-conference-state')
+    // (4) Risco residual: campo fora do digest alterado por quem tem acesso de ADMINISTRAÇÃO ao banco (Admin SDK/console)
+    // NÃO é detectado; a proteção é o bloqueio de acesso direto (regras negam tudo) e a ausência de rota de escrita.
+    await ref.set({ ...original, justification: 'texto alterado fora do servidor' })
+    assert.equal((await revenue('writer', 'c2-rev-i0904', rev())).status, 201)
   })
 })

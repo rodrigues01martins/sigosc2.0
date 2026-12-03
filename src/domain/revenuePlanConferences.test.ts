@@ -63,14 +63,14 @@ const ctx = (uid: string, extra: Partial<NonNullable<AuthorizationContext['organ
 const tc = { instrument: 'termo-colaboracao' as const, administrativeStatus: 'em-execucao' as const }
 
 test('C01-D03 somente o administrador único gerencia; financial.edit, delegado e inativo não', () => {
-  assert.deepEqual(decideConferenceAccess(ctx('admin'), tc, 'manage'), { allowed: true, authority: 'administrator' })
+  assert.deepEqual(decideConferenceAccess(ctx('admin'), tc, 'manage'), { allowed: true, authority: 'administrator', visibility: 'all' })
   assert.deepEqual(decideConferenceAccess(ctx('editor', {}, { permissions: ['financial.edit', 'financial.view'] }), tc, 'manage'), { allowed: false, reason: 'not-administrator' })
   assert.deepEqual(decideConferenceAccess(ctx('delegate', {}, { canManagePermissions: true }), tc, 'manage'), { allowed: false, reason: 'not-administrator' })
   assert.deepEqual(decideConferenceAccess(ctx('admin', {}, { status: 'inactive' }), tc, 'manage'), { allowed: false, reason: 'membership-inactive' })
   // Perda da competência: o administrador mudou.
   assert.deepEqual(decideConferenceAccess(ctx('admin', { administratorUid: 'novo' }), tc, 'manage'), { allowed: false, reason: 'not-administrator' })
   assert.deepEqual(decideConferenceAccess(ctx('admin', { commercialStatus: 'suspended' }), tc, 'manage'), { allowed: false, reason: 'commercial-suspension' })
-  assert.deepEqual(decideConferenceAccess(ctx('admin', { commercialStatus: 'suspended' }), tc, 'consult'), { allowed: true, authority: 'administrator' })
+  assert.deepEqual(decideConferenceAccess(ctx('admin', { commercialStatus: 'suspended' }), tc, 'consult'), { allowed: true, authority: 'administrator', visibility: 'all' })
   assert.deepEqual(decideConferenceAccess(ctx('admin'), null, 'manage'), { allowed: false, reason: 'partnership-not-found' })
   assert.deepEqual(decideConferenceAccess(ctx('admin'), { ...tc, instrument: 'acordo-cooperacao' }, 'manage'), { allowed: false, reason: 'financial-not-applicable' })
   assert.deepEqual(decideConferenceAccess(ctx('admin'), { ...tc, administrativeStatus: 'arquivada' }, 'manage'), { allowed: false, reason: 'partnership-archived' })
@@ -105,7 +105,8 @@ test('C01-D05 revalidação: aplicável, não aplicável e indeterminada (sem al
   assert.equal(revalidateConference(c, [original]), 'not-applicable')
   // Ativação regressiva (superseded → active) → indeterminada.
   assert.equal(revalidateConference(fin(2, {}, [original, { ...v2, activationStatus: 'superseded' }, v3late]), chain.concat(v3late)), 'indeterminate')
-  assert.equal(resolveConferenceOn([c], [original], '2026-04-01').status, 'conference-not-applicable')
+  // C02 (DEC-AUD-M01-011/B): não aplicável isolada → ausência de fundamento, não bloqueio pela existência.
+  assert.equal(resolveConferenceOn([c], [original], '2026-04-01').status, 'conference-required')
   assert.equal(resolveConferenceOn([c], [original, { ...v2, effectiveDate: '2026-03-15' }], '2026-04-01').status, 'conference-indeterminate')
 })
 
@@ -152,4 +153,91 @@ test('C01-D09 aritmética de datas civis', () => {
   assert.equal(addDays('2028-02-28', 1), '2028-02-29')
   assert.equal(addDays('2026-12-31', 1), '2027-01-01')
   assert.deepEqual(chainSnapshotOf([v2, original]).map((c) => c.sequence), [1, 2])
+})
+
+// ---------------------------------------------------------------------------
+// DEV-R02-M01-P01-C02 — DEC-AUD-M01-011/B (resolução) e DEC-AUD-M01-012/B (consulta)
+// ---------------------------------------------------------------------------
+const v3: VersionTimelineEntry = { id: 'v3', sequence: 3, registrationStatus: 'finalized', activationStatus: 'active', effectiveDate: null, activatedAt: null }
+// Cadeia em que v2 foi substituída por v3 (sem data de efeitos): continua indeterminada.
+const chainV3 = [original, { ...v2, activationStatus: 'superseded' as const }, v3]
+
+test('C02-R01/R05 não aplicável(is) isolada(s): bloqueio por ausência de fundamento', () => {
+  const na = fin(1) // conferida com v2; v2 deixa de estar finalizada → não aplicável
+  const broken = [original, { ...v2, registrationStatus: 'in-registration' as const, activationStatus: null }]
+  assert.equal(revalidateConference(na, broken), 'not-applicable')
+  assert.deepEqual(resolveConferenceOn([na], broken, '2026-04-01'), { status: 'conference-required' })
+  const na2 = fin(2, { workPlanId: 'v2', periodStart: '2026-04-01' })
+  assert.deepEqual(resolveConferenceOn([na, na2], broken, '2026-04-15'), { status: 'conference-required' })
+})
+
+test('C02-R02 não aplicável + aplicável: resolve pela aplicável e referencia somente ela', () => {
+  // A: conferida com v2 (não aplicável após v2 sair da cadeia finalizada); B: conferida com a original.
+  const a = fin(1)
+  const b = fin(2, { workPlanId: 'original' })
+  const broken = [original, { ...v2, registrationStatus: 'in-registration' as const, activationStatus: null }]
+  assert.equal(revalidateConference(b, broken), 'indeterminate') // v2 sumiu do retrato da B → não comprovada
+  // Cenário com B conferida já sobre a cadeia final (aplicável):
+  const b2 = fin(3, { workPlanId: 'original' }, broken)
+  assert.equal(revalidateConference(b2, broken), 'applicable')
+  assert.deepEqual(resolveConferenceOn([a, b2], broken, '2026-04-01'), { status: 'resolved', workPlanId: 'original', conferenceIds: [b2.id] })
+})
+
+test('C02-R03 duas aplicáveis incompatíveis → conflito (nunca a mais recente)', () => {
+  const a = fin(1, { workPlanId: 'original' })
+  const b = fin(2)
+  assert.deepEqual(resolveConferenceOn([a, b], chain, '2026-04-01'), { status: 'conference-conflict' })
+  assert.deepEqual(resolveConferenceOn([b, a], chain, '2026-04-01'), { status: 'conference-conflict' })
+})
+
+test('C02-R04 aplicável + indeterminada relevante → bloqueio preventivo (indeterminada ≠ não aplicável)', () => {
+  const a = fin(1) // retrato: original + v2 ativa
+  const b = fin(2, { workPlanId: 'v3' }, chainV3) // retrato: cadeia com v3
+  const withV3EffectsInside = [original, { ...v2, activationStatus: 'superseded' as const }, { ...v3, effectiveDate: '2026-05-01' }]
+  assert.equal(revalidateConference(a, withV3EffectsInside), 'indeterminate')
+  assert.equal(revalidateConference(b, withV3EffectsInside), 'indeterminate')
+  const c = fin(3, { workPlanId: 'v3' }, chainV3)
+  assert.equal(revalidateConference(c, chainV3), 'applicable')
+  assert.equal(revalidateConference(a, chainV3), 'indeterminate') // v3 sem data de efeitos surgiu
+  assert.deepEqual(resolveConferenceOn([a, c], chainV3, '2026-04-01'), { status: 'conference-indeterminate' })
+})
+
+test('C02-R06 substituição parcial: períodos não substituídos continuam usáveis, com revalidação', () => {
+  const old = fin(1, { workPlanId: 'original' })
+  const part = checkConferenceFinalization(draft(2, { supersedes: [old.id], periodStart: '2026-05-01' }), [old], chain)
+  assert.ok(part.ok)
+  if (!part.ok) return
+  assert.deepEqual(resolveConferenceOn([old, part.conference], chain, '2026-04-30'), { status: 'resolved', workPlanId: 'original', conferenceIds: [old.id] })
+  assert.deepEqual(resolveConferenceOn([old, part.conference], chain, '2026-05-01'), { status: 'resolved', workPlanId: 'v2', conferenceIds: [id(2)] })
+  // A substituta fica não aplicável (v2 fora da cadeia): o recorte substituído fica sem fundamento,
+  // a substituída NÃO volta a valer automaticamente; o recorte não substituído segue com a anterior.
+  const broken = [original, { ...v2, registrationStatus: 'in-registration' as const, activationStatus: null }]
+  assert.equal(resolveConferenceOn([old, part.conference], broken, '2026-05-10').status, 'conference-required')
+  // No recorte NÃO substituído, a anterior é revalidada contra a cadeia atual (v2 sumiu do retrato → indeterminada).
+  assert.equal(resolveConferenceOn([old, part.conference], broken, '2026-04-10').status, 'conference-indeterminate')
+})
+
+test('C02-A matriz de acesso no domínio (DEC-AUD-M01-012/B)', () => {
+  const view = { permissions: ['financial.view' as const] }
+  const edit = { permissions: ['financial.edit' as const] }
+  const both = { permissions: ['financial.view' as const, 'financial.edit' as const] }
+  const fv = { allowed: true, authority: 'member', visibility: 'finalized' }
+  assert.deepEqual(decideConferenceAccess(ctx('admin'), tc, 'consult'), { allowed: true, authority: 'administrator', visibility: 'all' })
+  assert.deepEqual(decideConferenceAccess(ctx('v', {}, view), tc, 'consult'), fv)
+  assert.deepEqual(decideConferenceAccess(ctx('v', {}, view), tc, 'manage'), { allowed: false, reason: 'not-administrator' })
+  assert.deepEqual(decideConferenceAccess(ctx('e', {}, edit), tc, 'consult'), { allowed: false, reason: 'permission-not-granted' })
+  assert.deepEqual(decideConferenceAccess(ctx('b', {}, both), tc, 'consult'), fv)
+  assert.deepEqual(decideConferenceAccess(ctx('b', {}, both), tc, 'manage'), { allowed: false, reason: 'not-administrator' })
+  assert.deepEqual(decideConferenceAccess(ctx('n'), tc, 'consult'), { allowed: false, reason: 'permission-not-granted' })
+  assert.deepEqual(decideConferenceAccess(ctx('v', {}, { ...view, status: 'inactive' }), tc, 'consult'), { allowed: false, reason: 'membership-inactive' })
+  assert.deepEqual(decideConferenceAccess(ctx('v', { commercialStatus: 'suspended' }, view), tc, 'consult'), { allowed: false, reason: 'commercial-suspension' })
+  assert.deepEqual(decideConferenceAccess(ctx('v', { registrationStatus: 'blocked' }, view), tc, 'consult'), { allowed: false, reason: 'organization-not-active' })
+  assert.deepEqual(decideConferenceAccess(ctx('d', {}, { ...view, canManagePermissions: true }), tc, 'consult'), { allowed: true, authority: 'delegate', visibility: 'finalized' })
+  // Administrador substituído: perde a modalidade administrativa; leitura depende das permissões mantidas.
+  assert.deepEqual(decideConferenceAccess(ctx('admin', { administratorUid: 'outro' }), tc, 'consult'), { allowed: false, reason: 'permission-not-granted' })
+  assert.deepEqual(decideConferenceAccess(ctx('admin', { administratorUid: 'outro' }, view), tc, 'consult'), fv)
+  // Administrador sem permissões financeiras implícitas: consulta conferências pela modalidade administrativa,
+  // mas a decisão de receitas continua exigindo financial.view (inalterada).
+  assert.deepEqual(decideConferenceAccess(ctx('v', {}, view), { ...tc, instrument: 'acordo-cooperacao' }, 'consult'), { allowed: false, reason: 'financial-not-applicable' })
+  assert.deepEqual(decideConferenceAccess(ctx('v', {}, view), { ...tc, administrativeStatus: 'arquivada' }, 'consult'), fv)
 })

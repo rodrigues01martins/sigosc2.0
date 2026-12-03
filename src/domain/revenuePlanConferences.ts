@@ -5,12 +5,14 @@
  * jurídica nem alteração formal do Plano: apenas registra, de forma rastreável, a versão a utilizar
  * num intervalo em que a determinação automática (`applicableVersionOn`) é indeterminada.
  */
-import { evaluate, isCommerciallySuspended, type AuthorizationContext, type DenialReason } from './authorization.ts'
+import { evaluate, isCommerciallySuspended, type Authority, type AuthorizationContext, type DenialReason } from './authorization.ts'
 import { allowsNewOperationalRecords, hasFinancialTransfer, isValidDate, type AdministrativeStatus, type InstrumentId } from './partnerships.ts'
 import { isAcceptableRevenueText, normalizedRevenueText } from './revenues.ts'
 import { isVersionId, type StoredActivationStatus, type VersionTimelineEntry } from './workPlanVersions.ts'
 
 export const CONFERENCE_SCHEMA_VERSION = 1
+/** DEC-AUD-M01-012/B: permissão individual EXISTENTE (nenhuma nova permissão no catálogo). */
+export const CONFERENCE_VIEW_PERMISSION = 'financial.view' as const
 export const MAX_CONFERENCE_TEXT = 2000
 export const MAX_SUPERSEDED_CONFERENCES = 20
 export const CONFERENCE_ID_PATTERN = /^rpc_[0-9a-f]{64}$/
@@ -114,7 +116,12 @@ export function completenessErrors(content: ConferenceContent): Record<string, s
 
 export type ConferenceDenial = DenialReason | 'partnership-not-found' | 'financial-not-applicable' | 'partnership-archived'
 export type ConferenceDecision =
-  | { readonly allowed: true; readonly authority: 'administrator' }
+  | {
+      readonly allowed: true
+      readonly authority: Authority
+      /** DEC-AUD-M01-012/B: `all` (administrador: rascunhos e concluídas) ou `finalized` (financial.view). */
+      readonly visibility: 'all' | 'finalized'
+    }
   | { readonly allowed: false; readonly reason: ConferenceDenial }
 
 export interface ConferencePartnershipFacts {
@@ -122,11 +129,22 @@ export interface ConferencePartnershipFacts {
   readonly administrativeStatus: AdministrativeStatus
 }
 
+function partnershipDenial(partnership: ConferencePartnershipFacts | null, mode: 'manage' | 'consult'): ConferenceDenial | null {
+  if (!partnership) return 'partnership-not-found'
+  if (!hasFinancialTransfer(partnership.instrument)) return 'financial-not-applicable'
+  if (mode === 'manage' && !allowsNewOperationalRecords(partnership.administrativeStatus)) return 'partnership-archived'
+  return null
+}
+
 /**
- * Somente o administrador único (`oscs/{oscId}.administratorUid`) com vínculo ativo cria, edita e conclui.
- * Não há permissão financeira implícita nem concessível: `financial.edit` não basta, e o administrador não
- * precisa dela. `mode: 'manage'` é bloqueado na suspensão comercial; `mode: 'consult'` segue a regra
- * homologada da suspensão (o administrador mantém a consulta).
+ * Gerenciamento (`manage`: criar, editar, concluir, substituir) — DEC-AUD-M01-002/010: somente o administrador único
+ * (`oscs/{oscId}.administratorUid`) com vínculo ativo; bloqueado na suspensão comercial. Nenhuma permissão financeira
+ * (`financial.view`/`financial.edit`) nem delegação habilita o gerenciamento, e o administrador não precisa delas.
+ *
+ * Consulta (`consult`) — DEC-AUD-M01-012/B, duas modalidades:
+ * - administrativa: o administrador consulta rascunhos e concluídas, inclusive na suspensão comercial;
+ * - financeira: `financial.view` individual consulta SOMENTE concluídas; na suspensão, negada (regra `consult`).
+ * `financial.edit` isoladamente não concede consulta.
  */
 export function decideConferenceAccess(
   context: AuthorizationContext,
@@ -135,16 +153,18 @@ export function decideConferenceAccess(
 ): ConferenceDecision {
   const base = evaluate(context, { kind: 'view-own-permissions' })
   if (!base.allowed) return base
-  if (base.authority !== 'administrator') return { allowed: false, reason: 'not-administrator' }
-  if (mode === 'manage' && context.organization && isCommerciallySuspended(context.organization)) {
-    return { allowed: false, reason: 'commercial-suspension' }
+  if (base.authority === 'administrator') {
+    if (mode === 'manage' && context.organization && isCommerciallySuspended(context.organization)) {
+      return { allowed: false, reason: 'commercial-suspension' }
+    }
+    const denial = partnershipDenial(partnership, mode)
+    return denial ? { allowed: false, reason: denial } : { allowed: true, authority: 'administrator', visibility: 'all' }
   }
-  if (!partnership) return { allowed: false, reason: 'partnership-not-found' }
-  if (!hasFinancialTransfer(partnership.instrument)) return { allowed: false, reason: 'financial-not-applicable' }
-  if (mode === 'manage' && !allowsNewOperationalRecords(partnership.administrativeStatus)) {
-    return { allowed: false, reason: 'partnership-archived' }
-  }
-  return { allowed: true, authority: 'administrator' }
+  if (mode === 'manage') return { allowed: false, reason: 'not-administrator' }
+  const financial = evaluate(context, { kind: 'consult', permission: CONFERENCE_VIEW_PERMISSION })
+  if (!financial.allowed) return financial
+  const denial = partnershipDenial(partnership, mode)
+  return denial ? { allowed: false, reason: denial } : { allowed: true, authority: financial.authority, visibility: 'finalized' }
 }
 
 // ---------------------------------------------------------------------------
@@ -220,22 +240,24 @@ export function effectiveConferencesOn(conferences: readonly ConferenceFacts[], 
 
 export type ConferenceResolution =
   | { readonly status: 'resolved'; readonly workPlanId: string; readonly conferenceIds: readonly string[] }
-  | { readonly status: 'conference-required' | 'conference-conflict' | 'conference-not-applicable' | 'conference-indeterminate' }
+  | { readonly status: 'conference-required' | 'conference-conflict' | 'conference-indeterminate' }
 
 /**
- * Uso numa receita (somente quando a versão é indeterminada). O usuário NÃO escolhe a conferência:
- * todas as conferências efetivas na data são avaliadas; qualquer uma não aplicável ou indeterminada bloqueia;
- * aplicáveis divergentes bloqueiam (conflito); nunca se usa “a mais recente” automaticamente.
+ * Uso numa receita (somente quando a versão é indeterminada). O usuário NÃO escolhe a conferência.
+ * DEC-AUD-M01-011/B: cada conferência efetiva na data é revalidada individualmente.
+ * - `not-applicable`: não fundamenta a receita e é DESCARTADA; não bloqueia por simplesmente existir.
+ * - `indeterminate`: continuidade não comprovada → bloqueio preventivo (não equivale a não aplicável).
+ * - `applicable`: fundamentos; versões divergentes → conflito; nenhum fundamento → conferência exigida.
+ * Nunca se usa “a mais recente”; somente as conferências efetivamente utilizadas são retornadas.
  */
 export function resolveConferenceOn(conferences: readonly ConferenceFacts[], versions: readonly VersionTimelineEntry[], date: string): ConferenceResolution {
-  const effective = effectiveConferencesOn(conferences, date)
-  if (effective.length === 0) return { status: 'conference-required' }
-  const results = effective.map((c) => ({ c, r: revalidateConference(c, versions) }))
+  const results = effectiveConferencesOn(conferences, date).map((c) => ({ c, r: revalidateConference(c, versions) }))
   if (results.some((x) => x.r === 'indeterminate')) return { status: 'conference-indeterminate' }
-  if (results.some((x) => x.r === 'not-applicable')) return { status: 'conference-not-applicable' }
-  const [first] = effective
-  if (!first || effective.some((c) => c.workPlanId !== first.workPlanId)) return { status: 'conference-conflict' }
-  return { status: 'resolved', workPlanId: first.workPlanId, conferenceIds: effective.map((c) => c.id) }
+  const grounds = results.filter((x) => x.r === 'applicable').map((x) => x.c)
+  const [first] = grounds
+  if (!first) return { status: 'conference-required' }
+  if (grounds.some((c) => c.workPlanId !== first.workPlanId)) return { status: 'conference-conflict' }
+  return { status: 'resolved', workPlanId: first.workPlanId, conferenceIds: grounds.map((c) => c.id) }
 }
 
 export type FinalizationDenial =

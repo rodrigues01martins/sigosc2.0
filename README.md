@@ -1432,14 +1432,19 @@ Correção da auditoria AUD-DEV-R02-M01-P01 (AUD-M01-001 a 008) conforme DEC-AUD
 - **Uso:** somente quando `applicableVersionOn` é **indeterminado**. A receita exige conferência **finalizada**,
   efetiva na data (intervalo contém a data e não substituída nesse recorte) e **aplicável** na revalidação contra
   a cadeia atual. Indeterminada, não aplicável, conflitante ou ausente → `409 plan-version-indeterminate` com
-  `conference` = `conference-indeterminate` | `conference-not-applicable` | `conference-conflict` | `conference-required`.
-  O usuário não escolhe conferência; nunca se usa “a mais recente”.
+  `conference` = `conference-indeterminate` | `conference-conflict` | `conference-required`.
+  O usuário não escolhe conferência; nunca se usa “a mais recente”. C02 (DEC-AUD-M01-011/B): conferência
+  **não aplicável** é descartada (não fundamenta nem bloqueia por existir); `indeterminada` continua bloqueando;
+  `planReference.conferenceIds` contém só as conferências efetivamente usadas.
 - **Registro:** `oscs/{oscId}/partnerships/{partnershipId}/revenuePlanConferences/{rpc_…}` (servidor apenas; regras negam
   todo acesso direto). Rascunho editável (`expectedRevision`) → conclusão explícita, validação completa, imutável.
   Campos obrigatórios na conclusão: versão, intervalo, situação documental, justificativa e referência documental
   (upload não implementado). A conclusão captura a cadeia de versões finalizadas (`chainSnapshot` + `chainDigest`).
-- **Competência:** somente `oscs/{oscId}.administratorUid` com vínculo ativo; bloqueado na suspensão comercial
-  (consulta mantida). `financial.edit` não basta; nenhuma permissão nova.
+- **Competência:** somente `oscs/{oscId}.administratorUid` com vínculo ativo cria, edita, conclui e substitui; bloqueado
+  na suspensão comercial. `financial.edit` não basta; nenhuma permissão nova.
+- **Consulta (C02, DEC-AUD-M01-012/B):** administrador consulta rascunhos e concluídas (inclusive na suspensão);
+  `financial.view` consulta **somente concluídas** (filtragem no servidor; rascunho por `conferenceId` → `404`
+  idêntico ao inexistente; sem `revision`/`createdAt`/`updatedAt`/`updatedBy`); negada na suspensão.
 - **Substituição/conflito:** nova conferência pode substituir finalizadas da mesma parceria com intervalo sobreposto
   (efeito só no recorte, anteriores preservadas, eventos `revenue-plan-conference-superseded`). Conclusão com versão
   diferente de outra conferência efetiva e aplicável no mesmo recorte → `409 conference-conflict`.
