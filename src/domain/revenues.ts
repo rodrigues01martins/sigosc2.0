@@ -27,6 +27,7 @@ const INPUT_FIELDS = [
   'categoryId', 'description', 'amountCents', 'receivedOn', 'exceptionJustification',
   'planningLink', 'bankAccountId', 'receiptDocumentRef',
 ]
+// eslint-disable-next-line no-control-regex -- recusa intencional de controles em textos financeiros
 const CONTROL = /[\u0000-\u001F\u007F\u200B-\u200F\u2028\u2029]/u
 
 /** Canonicalização de texto para persistência e digest: Unicode NFC + trim. */

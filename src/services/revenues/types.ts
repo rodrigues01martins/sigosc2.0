@@ -1,0 +1,17 @@
+/** Contratos do cliente: servidor permanece fonte de verdade. */
+import type { RevenueCategory } from '../../domain/revenues.ts'
+export interface RevenueView {
+  id:string
+  categoryId:RevenueCategory
+  description:string|null
+  amountCents:number
+  netAmountCents:number
+  allocatedReturnsCents:number
+  receivedOn:string
+  exceptionJustification:string|null
+  planningLink:null
+  bankAccountId:null
+  receiptDocumentRef:null
+}
+export type RevenueApiFailure={ok:false,error:string,reason?:string,fields?:Record<string,string>}
+export type RevenueApiResult<T>=({ok:true}&T)|RevenueApiFailure
