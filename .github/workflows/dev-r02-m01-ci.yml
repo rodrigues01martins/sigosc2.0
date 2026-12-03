@@ -1,0 +1,36 @@
+name: DEV-R02-M01-P01 tests
+on:
+  push:
+    branches: [develop]
+    paths:
+      - "api/**"
+      - "src/domain/revenues*"
+      - "src/services/revenues/**"
+      - "tests/server/revenue*"
+      - "tests/rules/revenues*"
+      - "firestore.indexes.json"
+      - ".github/workflows/dev-r02-m01-ci.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  revenue-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+      - run: npm run test
+      - run: npm run test:rules
+      - run: npm run test:server
