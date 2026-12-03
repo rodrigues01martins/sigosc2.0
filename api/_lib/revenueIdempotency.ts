@@ -4,6 +4,12 @@ import type { RevenueInput } from '../../src/domain/revenues.ts'
 const PREFIX_PAYLOAD = 'SIGOSC:R02-M01:revenue-create:payload:v1\n'
 const PREFIX_KEY = 'SIGOSC:R02-M01:request-key:v1\n'
 const CURSOR_DOMAIN = 'SIGOSC:R02-M01:cursor:v1\n'
+/** C01 (AUD-M01-002): protocolo v2 — texto só com espaços passa a `null`. O v1 permanece congelado. */
+const PREFIX_PAYLOAD_V2 = 'SIGOSC:R02-M01-C01:revenue-create:payload:v2\n'
+const PREFIX_CONFERENCE_KEY = 'SIGOSC:R02-M01-C01:conference-key:v1\n'
+const PREFIX_CONFERENCE_CONTENT = 'SIGOSC:R02-M01-C01:conference-content:v1\n'
+/** Protocolo gravado nos marcadores novos; marcadores sem o campo são do protocolo v1. */
+export const REVENUE_PAYLOAD_PROTOCOL = 2
 export const CURSOR_TTL_SECONDS = 900
 
 /** RFC 8785/JCS para o subconjunto estrito de JSON aceito pelo contrato de receitas. */
@@ -23,6 +29,19 @@ export function canonicalJson(value: unknown): string {
 export const sha256Hex = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex')
 export function revenuePayloadDigest(data: RevenueInput): string {
   return sha256Hex(PREFIX_PAYLOAD + canonicalJson(data))
+}
+/** v2: mesmo formato canônico, domínio distinto; NÃO substitui digests históricos (v1). */
+export function revenuePayloadDigestV2(data: RevenueInput): string {
+  return sha256Hex(PREFIX_PAYLOAD_V2 + canonicalJson(data))
+}
+/** ID determinístico da conferência por autor + requestId (reenvio não duplica). */
+export function conferenceIdFor(actorUid: string, requestId: string): string {
+  return 'rpc_' + sha256Hex(PREFIX_CONFERENCE_KEY + canonicalJson({
+    actorUid, operation: 'revenue-plan-conference.create', requestId,
+  }))
+}
+export function conferenceContentDigest(content: Record<string, unknown>): string {
+  return sha256Hex(PREFIX_CONFERENCE_CONTENT + canonicalJson(content))
 }
 export function revenueRequestKey(actorUid: string, requestId: string): string {
   return 'rr_' + sha256Hex(PREFIX_KEY + canonicalJson({

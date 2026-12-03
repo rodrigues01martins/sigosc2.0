@@ -1,16 +1,22 @@
-/** DEV-R02-M01-P01 — execução financeira: criação + consulta; servidor, fail-closed. */
+/** DEV-R02-M01-P01 (+C01) — execução financeira: criação + consulta; servidor, fail-closed. */
 import { FieldPath, FieldValue, type DocumentSnapshot, type Query, type Transaction } from 'firebase-admin/firestore'
 import type { AuthorizationContext } from '../../src/domain/authorization.ts'
 import { isValidDate } from '../../src/domain/partnerships.ts'
-import { applicableVersionOn, parseStoredActivation, type VersionTimelineEntry } from '../../src/domain/workPlanVersions.ts'
+import { applicableVersionOn } from '../../src/domain/workPlanVersions.ts'
 import { decideRevenueConsultation } from '../../src/domain/revenuePrerequisites.ts'
-import { REVENUE_SCHEMA_VERSION, REVENUE_CATEGORIES, validateRevenueInput, normalizeRevenuePayload } from '../../src/domain/revenues.ts'
+import { resolveConferenceOn } from '../../src/domain/revenuePlanConferences.ts'
+import {
+  REVENUE_SCHEMA_VERSION, REVENUE_SCHEMA_VERSION_V1, REVENUE_CATEGORIES, REVENUE_PLAN_BASES,
+  validateRevenueInput, validateRevenueSyntax, normalizeRevenuePayload, normalizeRevenuePayloadV1,
+  type RevenuePlanReference,
+} from '../../src/domain/revenues.ts'
 import { membershipFacts, organizationFacts, type ApiRequest, type ApiResponse, type ServerDeps } from './permissionsService.ts'
 import { readRevenueCreationPrerequisites } from './revenuePrerequisites.ts'
 import { authErrorCode } from './workPlansService.ts'
 import { serverToday } from './partnershipsService.ts'
 import { MAX_BODY_BYTES } from './limits.ts'
-import { revenuePayloadDigest, revenueRequestKey, cursorFilterKey, decodeRevenueCursor, encodeRevenueCursor, CURSOR_TTL_SECONDS } from './revenueIdempotency.ts'
+import { isAbortedError, readPlanChain } from './revenuePlanConferencesService.ts'
+import { revenuePayloadDigest, revenuePayloadDigestV2, REVENUE_PAYLOAD_PROTOCOL, revenueRequestKey, cursorFilterKey, decodeRevenueCursor, encodeRevenueCursor, CURSOR_TTL_SECONDS } from './revenueIdempotency.ts'
 
 type Outcome = { readonly status: number; readonly body: Record<string, unknown> }
 const json = (status: number, body: Record<string, unknown>): Outcome => ({ status, body })
@@ -25,21 +31,6 @@ export interface RevenueServerOptions {
   readonly cursorSecret?: string
   readonly nowSeconds?: number
 }
-function planEntry(snap: DocumentSnapshot): VersionTimelineEntry | null {
-  const sequence = snap.get('origin.sequence')
-  const registration = snap.get('registrationStatus')
-  if (!Number.isSafeInteger(sequence) || sequence < 1 ||
-      (snap.id === 'original' ? sequence !== 1 : snap.id !== 'v' + sequence) ||
-      (registration !== 'finalized' && registration !== 'in-registration')) return null
-  const effective = snap.get('formalAct.effectiveDate')
-  if (sequence > 1 && effective !== null && effective !== undefined && !isValidDate(effective)) return null
-  return {
-    id: snap.id, sequence, registrationStatus: registration,
-    activationStatus: parseStoredActivation(snap.get('activation.status')),
-    effectiveDate: sequence === 1 ? null : (effective ?? null),
-    activatedAt: null,
-  }
-}
 function executionPeriod(snap: DocumentSnapshot): { start: string; end: string } | null {
   const start = snap.get('values.executionStart')
   const end = snap.get('values.executionEnd')
@@ -50,13 +41,16 @@ function executionPeriod(snap: DocumentSnapshot): { start: string; end: string }
 function responseRecord(snap: DocumentSnapshot, oscId: string, partnershipId: string): Record<string, unknown> | null {
   if (!snap.exists) return null
   const d = snap.data()
-  if (!d || d.schemaVersion !== REVENUE_SCHEMA_VERSION || d.oscId !== oscId ||
+  if (!d || (d.schemaVersion !== REVENUE_SCHEMA_VERSION && d.schemaVersion !== REVENUE_SCHEMA_VERSION_V1) || d.oscId !== oscId ||
       d.partnershipId !== partnershipId || !REVENUE_CATEGORIES.includes(d.categoryId) ||
       !Number.isSafeInteger(d.amountCents) || d.amountCents <= 0 ||
       !Number.isSafeInteger(d.netAmountCents) || d.netAmountCents < 0 ||
       !Number.isSafeInteger(d.allocatedReturnsCents) || d.allocatedReturnsCents < 0 ||
       d.allocatedReturnsCents > d.netAmountCents ||
       !isValidDate(d.receivedOn) || typeof d.createdBy !== 'string' || !d.createdAt) return null
+  // Schema 1 (anterior ao C01) não tem referência ao Plano: preservado sem migração (planReference null).
+  const planReference = d.schemaVersion === REVENUE_SCHEMA_VERSION_V1 ? null : planReferenceOf(d.planReference)
+  if (d.schemaVersion === REVENUE_SCHEMA_VERSION && !planReference) return null
   return {
     id: snap.id, categoryId: d.categoryId, description: d.description ?? null,
     amountCents: d.amountCents, netAmountCents: d.netAmountCents,
@@ -64,7 +58,14 @@ function responseRecord(snap: DocumentSnapshot, oscId: string, partnershipId: st
     exceptionJustification: d.exceptionJustification ?? null,
     planningLink: d.planningLink ?? null, bankAccountId: d.bankAccountId ?? null,
     receiptDocumentRef: d.receiptDocumentRef ?? null,
+    planReference,
   }
+}
+function planReferenceOf(v: unknown): RevenuePlanReference | null {
+  if (!object(v) || typeof v.workPlanId !== 'string' || !REVENUE_PLAN_BASES.some(b => b === v.basis) ||
+      !Array.isArray(v.conferenceIds) || v.conferenceIds.some(x => typeof x !== 'string')) return null
+  if ((v.basis === 'conference') !== (v.conferenceIds.length > 0)) return null
+  return { workPlanId: v.workPlanId, basis: v.basis as RevenuePlanReference['basis'], conferenceIds: [...v.conferenceIds as string[]] }
 }
 function parseCreate(raw: string): { oscId: string; partnershipId: string; requestId: string; data: unknown } | null {
   if (!raw || Buffer.byteLength(raw) > MAX_BODY_BYTES) return null
@@ -113,16 +114,19 @@ async function create(deps: ServerDeps, uid: string, request: NonNullable<Return
   const requestRef = deps.db.doc('oscs/' + oscId + '/partnerships/' + partnershipId + '/revenueRequests/' + key)
   const partnershipRef = deps.db.doc('oscs/' + oscId + '/partnerships/' + partnershipId)
   const revenueCollection = partnershipRef.collection('revenues')
-  const versionsRef = partnershipRef.collection('workPlans')
   try {
     return await deps.db.runTransaction(async (tx: Transaction) => {
       const permission = await readRevenueCreationPrerequisites(tx,deps.db,uid,oscId,partnershipId)
       if (!permission.allowed) return json(403, { error:'forbidden', reason:permission.reason })
       const marker = await tx.get(requestRef)
       if (marker.exists) {
-        const normalized = normalizeRevenuePayload(request.data)
+        // Reenvio: o protocolo do marcador decide a normalização (v1 congelado para marcadores anteriores ao C01).
+        const protocol = marker.get('payloadProtocol')
+        const normalized = protocol === undefined ? normalizeRevenuePayloadV1(request.data)
+          : protocol === REVENUE_PAYLOAD_PROTOCOL ? normalizeRevenuePayload(request.data) : null
+        if (protocol !== undefined && protocol !== REVENUE_PAYLOAD_PROTOCOL) return json(409,{error:'invalid-state'})
         if (!normalized) return json(409,{error:'idempotency-conflict'})
-        const digest = revenuePayloadDigest(normalized)
+        const digest = protocol === undefined ? revenuePayloadDigest(normalized) : revenuePayloadDigestV2(normalized)
         if (marker.get('operation') !== 'revenue.create' || marker.get('actorUid') !== uid ||
             marker.get('requestId') !== requestId || marker.get('payloadDigest') !== digest ||
             typeof marker.get('revenueId') !== 'string') return json(409,{error:'idempotency-conflict'})
@@ -130,34 +134,49 @@ async function create(deps: ServerDeps, uid: string, request: NonNullable<Return
         if (!responseRecord(saved,oscId,partnershipId)) return json(409,{error:'invalid-state'})
         return json(200,{ok:true,created:false,revenue:{id:saved.id}})
       }
-      const versions = await tx.get(versionsRef)
-      const entries = versions.docs.map(planEntry)
-      if (entries.some(x => x === null)) return json(409,{error:'invalid-plan-state'})
-      const applicable = applicableVersionOn(entries as VersionTimelineEntry[], String(request.data && object(request.data) ? request.data.receivedOn : ''))
-      if (applicable.status !== 'determined') return json(409,{error:'plan-version-indeterminate',reason:applicable.reason})
-      const applicableSnap = versions.docs.find(x=>x.id===applicable.workPlanId)
+      // AUD-M01-008: data e payload validados ANTES de determinar a versão do Plano.
+      const syntax = validateRevenueSyntax(request.data,today)
+      if (!syntax.ok) return json(422,{error:'invalid-revenue',fields:syntax.fields})
+      const receivedOn = syntax.data.receivedOn
+      const chain = await readPlanChain(tx,deps.db,oscId,partnershipId)
+      if (!chain.entries) return json(409,{error:'invalid-plan-state'})
+      const applicable = applicableVersionOn(chain.entries, receivedOn)
+      let planReference: RevenuePlanReference
+      if (applicable.status === 'determined') {
+        planReference = { workPlanId: applicable.workPlanId, basis: applicable.basis, conferenceIds: [] }
+      } else {
+        // DEC-AUD-M01-001: indeterminada → somente com conferência finalizada, válida e aplicável.
+        if (!chain.conferences) return json(409,{error:'invalid-conference-state'})
+        const resolution = resolveConferenceOn(chain.conferences, chain.entries, receivedOn)
+        if (resolution.status !== 'resolved') {
+          return json(409,{error:'plan-version-indeterminate',reason:applicable.reason,conference:resolution.status})
+        }
+        planReference = { workPlanId: resolution.workPlanId, basis: 'conference', conferenceIds: [...resolution.conferenceIds] }
+      }
+      const applicableSnap = chain.versionDocs.find(x=>x.id===planReference.workPlanId)
       const period = applicableSnap && executionPeriod(applicableSnap)
       if (!period) return json(409,{error:'invalid-plan-period'})
       const validation = validateRevenueInput(request.data,today,period)
       if (!validation.ok) return json(422,{error:'invalid-revenue',fields:validation.fields})
       const data = validation.data
-      const digest = revenuePayloadDigest(data)
+      const digest = revenuePayloadDigestV2(data)
       const revenueRef = revenueCollection.doc()
       const now=FieldValue.serverTimestamp()
       tx.create(revenueRef,{
         schemaVersion:REVENUE_SCHEMA_VERSION,id:revenueRef.id,oscId,partnershipId,...data,
-        netAmountCents:data.amountCents,allocatedReturnsCents:0,createdAt:now,createdBy:uid,
+        netAmountCents:data.amountCents,allocatedReturnsCents:0,planReference,createdAt:now,createdBy:uid,
       })
       tx.create(requestRef,{schemaVersion:1,operation:'revenue.create',actorUid:uid,requestId,
-        payloadDigest:digest,revenueId:revenueRef.id,result:'created',createdAt:now})
+        payloadProtocol:REVENUE_PAYLOAD_PROTOCOL,payloadDigest:digest,revenueId:revenueRef.id,result:'created',createdAt:now})
       tx.create(deps.db.collection('oscs/' + oscId + '/revenueEvents').doc(),{
         action:'revenue-created',oscId,partnershipId,revenueId:revenueRef.id,
-        actorUid:uid,actorAuthority:permission.authority,requestId,referenceWorkPlanId:applicable.workPlanId,at:now,
+        actorUid:uid,actorAuthority:permission.authority,requestId,referenceWorkPlanId:planReference.workPlanId,
+        planBasis:planReference.basis,conferenceIds:planReference.conferenceIds,at:now,
       })
       return json(201,{ok:true,created:true,revenue:{id:revenueRef.id}})
     })
   } catch(e) {
-    if (object(e) && typeof e.code === 'string' && e.code === 'aborted') return json(409,{error:'conflict'})
+    if (isAbortedError(e)) return json(409,{error:'conflict'})
     throw e
   }
 }

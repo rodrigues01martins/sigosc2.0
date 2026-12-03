@@ -15,6 +15,7 @@ describe('R02-M01 — acesso financeiro somente pelo servidor',()=>{
       await db.doc(base+'/revenues/rev1').set({schemaVersion:1,oscId:'oscA',partnershipId:'p1',amountCents:100})
       await db.doc(base+'/revenueRequests/rr1').set({operation:'revenue.create'})
       await db.doc('oscs/oscA/revenueEvents/event1').set({action:'revenue-created'})
+      await db.doc(base+'/revenuePlanConferences/rpc1').set({schemaVersion:1,oscId:'oscA',partnershipId:'p1',status:'draft'})
     })
   })
   test('não libera leitura ou escrita diretas, inclusive com permissões financeiras',async()=>{
@@ -31,5 +32,17 @@ describe('R02-M01 — acesso financeiro somente pelo servidor',()=>{
     const db=env.authenticatedContext('uid').firestore()
     await assertFails(db.collection('oscs/oscB/partnerships/p2/revenues').get())
     await assertFails(db.collectionGroup('revenues').get())
+  })
+  test('C01: conferências administrativas somente pelo servidor, inclusive para o administrador',async()=>{
+    // 'uid' é o administrador único da OSC A e possui permissões financeiras.
+    const db=env.authenticatedContext('uid').firestore()
+    await assertFails(db.doc(base+'/revenuePlanConferences/rpc1').get())
+    await assertFails(db.collection(base+'/revenuePlanConferences').get())
+    await assertFails(db.doc(base+'/revenuePlanConferences/rpc1').update({status:'finalized'}))
+    await assertFails(db.doc(base+'/revenuePlanConferences/rpc2').set({status:'finalized'}))
+    await assertFails(db.doc(base+'/revenuePlanConferences/rpc1').delete())
+    await assertFails(db.collectionGroup('revenuePlanConferences').get())
+    await assertFails(env.unauthenticatedContext().firestore().doc(base+'/revenuePlanConferences/rpc1').get())
+    await assertFails(db.collection('oscs/oscB/partnerships/p2/revenuePlanConferences').get())
   })
 })

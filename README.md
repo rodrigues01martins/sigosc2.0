@@ -1425,6 +1425,31 @@ Testes de caracterização (IDs `UXPT01-*`; os marcados **LEGADO** descrevem lim
 `src/domain/workPlanLegacy.characterization.test.ts`, `src/services/workPlans/legacyParsing.characterization.test.ts`,
 `tests/server/workPlanLegacy.characterization.server.test.ts` e `tests/rules/workPlanLegacy.rules.test.ts`.
 
+### 11.17 — DEV-R02-M01-P01-C01: conferência administrativa da versão do Plano aplicável a receitas
+
+Correção da auditoria AUD-DEV-R02-M01-P01 (AUD-M01-001 a 008) conforme DEC-AUD-M01-001 a 010.
+
+- **Uso:** somente quando `applicableVersionOn` é **indeterminado**. A receita exige conferência **finalizada**,
+  efetiva na data (intervalo contém a data e não substituída nesse recorte) e **aplicável** na revalidação contra
+  a cadeia atual. Indeterminada, não aplicável, conflitante ou ausente → `409 plan-version-indeterminate` com
+  `conference` = `conference-indeterminate` | `conference-not-applicable` | `conference-conflict` | `conference-required`.
+  O usuário não escolhe conferência; nunca se usa “a mais recente”.
+- **Registro:** `oscs/{oscId}/partnerships/{partnershipId}/revenuePlanConferences/{rpc_…}` (servidor apenas; regras negam
+  todo acesso direto). Rascunho editável (`expectedRevision`) → conclusão explícita, validação completa, imutável.
+  Campos obrigatórios na conclusão: versão, intervalo, situação documental, justificativa e referência documental
+  (upload não implementado). A conclusão captura a cadeia de versões finalizadas (`chainSnapshot` + `chainDigest`).
+- **Competência:** somente `oscs/{oscId}.administratorUid` com vínculo ativo; bloqueado na suspensão comercial
+  (consulta mantida). `financial.edit` não basta; nenhuma permissão nova.
+- **Substituição/conflito:** nova conferência pode substituir finalizadas da mesma parceria com intervalo sobreposto
+  (efeito só no recorte, anteriores preservadas, eventos `revenue-plan-conference-superseded`). Conclusão com versão
+  diferente de outra conferência efetiva e aplicável no mesmo recorte → `409 conference-conflict`.
+- **Receitas:** schema 2 com `planReference {workPlanId, basis, conferenceIds}`; schema 1 lido sem migração
+  (`planReference: null`). Idempotência: marcadores novos `payloadProtocol: 2` (texto só com espaços → `null`);
+  marcadores sem o campo são verificados pelo protocolo v1 congelado. Vetores v1 preservados.
+- **Endpoint:** `POST /api/osc-revenue-plan-conferences` (`action`: `create` | `update` | `finalize`) e `GET`
+  (lista ou `conferenceId`, com `revalidation` e `supersededBy`). Sem novos índices (leituras de coleção inteira).
+- **Não é** aprovação jurídica nem alteração formal do Plano.
+
 ## 12. Publicação na Vercel
 
 1. Na Vercel, *Add New → Project* e importar o repositório `rodrigues01martins/sigosc2.0`.
