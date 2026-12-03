@@ -24,3 +24,16 @@ test('cursor assinado: expiração, adulteração e filtro divergente são recus
   assert.equal(decodeRevenueCursor(token+'x',secret,now),null)
   assert.equal(decodeRevenueCursor(token,'wrong-secret',now),null)
 })
+
+test('vetores SHA-256 fechados PREP-R02-05 (reprodução exata)',()=>{
+  const sample={
+    amountCents:25000000,bankAccountId:null,categoryId:'public-transfer' as const,
+    description:'Repasse financeiro',exceptionJustification:null,planningLink:null,
+    receiptDocumentRef:null,receivedOn:'2026-11-30',
+  }
+  assert.equal(revenuePayloadDigest(sample),'e32514bcc17db19326bacec9ed926e0f5a21e61812ac197310afa5bb6ea9d7da')
+  assert.equal(revenuePayloadDigest({...sample,exceptionJustification:'Recebimento após encerramento do período de execução, conforme registro administrativo.'}),
+    '3df23f4b3d85f80eb36e92f3a321ef0467a7a94de5fd101a32a8ac4fd5726201')
+  assert.equal(revenueRequestKey('uid-001','req-000001'),
+    'rr_ecdf23a2f5dfce3ee5be0367cdc640c7e23c81ae84267e4918803d997b7aa606')
+})
