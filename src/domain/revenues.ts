@@ -76,3 +76,23 @@ export function validateRevenueInput(raw: unknown, today: string, executionPerio
     planningLink: null, bankAccountId: null, receiptDocumentRef: null,
   } }
 }
+
+/** Reconstitui o payload canônico para verificar reenvios, sem reaplicar regras temporais mutáveis. */
+export function normalizeRevenuePayload(raw: unknown): RevenueInput | null {
+  if (!isObject(raw) || Object.keys(raw).some(k => !INPUT_FIELDS.includes(k))) return null
+  if (!REVENUE_CATEGORIES.some(c => c === raw.categoryId) ||
+      typeof raw.amountCents !== 'number' || !Number.isSafeInteger(raw.amountCents) ||
+      raw.amountCents <= 0 || raw.amountCents > MAX_REVENUE_CENTS || !isValidDate(raw.receivedOn)) return null
+  const description=normalizedRevenueText(raw.description)
+  const justification=normalizedRevenueText(raw.exceptionJustification)
+  if ((raw.description != null && typeof raw.description !== 'string') ||
+      (raw.exceptionJustification != null && typeof raw.exceptionJustification !== 'string') ||
+      (description != null && (description.length > MAX_REVENUE_TEXT || CONTROL.test(description))) ||
+      (justification != null && (justification.length > MAX_REVENUE_TEXT || CONTROL.test(justification))) ||
+      (raw.categoryId === 'other' && !description)) return null
+  if (['planningLink','bankAccountId','receiptDocumentRef'].some(k => raw[k] != null)) return null
+  return {
+    categoryId: raw.categoryId as RevenueCategory, amountCents: raw.amountCents, receivedOn: raw.receivedOn,
+    description, exceptionJustification:justification,planningLink:null,bankAccountId:null,receiptDocumentRef:null,
+  }
+}

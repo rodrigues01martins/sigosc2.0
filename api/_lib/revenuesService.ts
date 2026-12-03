@@ -1,13 +1,13 @@
 /** DEV-R02-M01-P01 — execução financeira: criação + consulta; servidor, fail-closed. */
 import { FieldPath, FieldValue, type DocumentSnapshot, type Query, type Transaction } from 'firebase-admin/firestore'
-import { evaluate, type AuthorizationContext } from '../../src/domain/authorization.ts'
+import type { AuthorizationContext } from '../../src/domain/authorization.ts'
 import { isValidDate } from '../../src/domain/partnerships.ts'
 import { applicableVersionOn, parseStoredActivation, type VersionTimelineEntry } from '../../src/domain/workPlanVersions.ts'
 import { decideRevenueConsultation } from '../../src/domain/revenuePrerequisites.ts'
-import { REVENUE_SCHEMA_VERSION, REVENUE_CATEGORIES, validateRevenueInput, type RevenueInput } from '../../src/domain/revenues.ts'
+import { REVENUE_SCHEMA_VERSION, REVENUE_CATEGORIES, validateRevenueInput, normalizeRevenuePayload } from '../../src/domain/revenues.ts'
 import { membershipFacts, organizationFacts, type ApiRequest, type ApiResponse, type ServerDeps } from './permissionsService.ts'
 import { readRevenueCreationPrerequisites } from './revenuePrerequisites.ts'
-import { authErrorCode, partnershipFacts } from './workPlansService.ts'
+import { authErrorCode } from './workPlansService.ts'
 import { serverToday } from './partnershipsService.ts'
 import { MAX_BODY_BYTES } from './limits.ts'
 import { revenuePayloadDigest, revenueRequestKey, cursorFilterKey, decodeRevenueCursor, encodeRevenueCursor, CURSOR_TTL_SECONDS } from './revenueIdempotency.ts'
@@ -20,7 +20,6 @@ const keys = (o: Record<string, unknown>, required: string[], optional: string[]
   required.every(k => Object.prototype.hasOwnProperty.call(o,k)) &&
   Object.keys(o).every(k => required.includes(k) || optional.includes(k))
 const object = (v: unknown): v is Record<string,unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-const error = (status: number, code: string): never => { throw json(status, { error: code }) }
 export interface RevenueServerOptions {
   readonly today?: string
   readonly cursorSecret?: string
@@ -110,13 +109,8 @@ async function authorizedContext(deps: ServerDeps, uid: string, oscId: string): 
 }
 async function create(deps: ServerDeps, uid: string, request: NonNullable<ReturnType<typeof parseCreate>>, today: string): Promise<Outcome> {
   const { oscId, partnershipId, requestId } = request
-  const root = deps.db.collection('oscs/' + oscId + '/partnerships/' + partnershipId)
   const key = revenueRequestKey(uid,requestId)
-  const markerRef = root.doc().parent.doc(partnershipId) // unused: markers below partnership, not under revenues
-  void markerRef
   const requestRef = deps.db.doc('oscs/' + oscId + '/partnerships/' + partnershipId + '/revenueRequests/' + key)
-  const revenues = root.doc(partnershipId).collection('revenues') // corrected to direct partnership reference below
-  void revenues
   const partnershipRef = deps.db.doc('oscs/' + oscId + '/partnerships/' + partnershipId)
   const revenueCollection = partnershipRef.collection('revenues')
   const versionsRef = partnershipRef.collection('workPlans')
@@ -124,7 +118,19 @@ async function create(deps: ServerDeps, uid: string, request: NonNullable<Return
     return await deps.db.runTransaction(async (tx: Transaction) => {
       const permission = await readRevenueCreationPrerequisites(tx,deps.db,uid,oscId,partnershipId)
       if (!permission.allowed) return json(403, { error:'forbidden', reason:permission.reason })
-      const [marker,versions] = await Promise.all([tx.get(requestRef),tx.get(versionsRef)])
+      const marker = await tx.get(requestRef)
+      if (marker.exists) {
+        const normalized = normalizeRevenuePayload(request.data)
+        if (!normalized) return json(409,{error:'idempotency-conflict'})
+        const digest = revenuePayloadDigest(normalized)
+        if (marker.get('operation') !== 'revenue.create' || marker.get('actorUid') !== uid ||
+            marker.get('requestId') !== requestId || marker.get('payloadDigest') !== digest ||
+            typeof marker.get('revenueId') !== 'string') return json(409,{error:'idempotency-conflict'})
+        const saved = await tx.get(revenueCollection.doc(marker.get('revenueId')))
+        if (!responseRecord(saved,oscId,partnershipId)) return json(409,{error:'invalid-state'})
+        return json(200,{ok:true,created:false,revenue:{id:saved.id}})
+      }
+      const versions = await tx.get(versionsRef)
       const entries = versions.docs.map(planEntry)
       if (entries.some(x => x === null)) return json(409,{error:'invalid-plan-state'})
       const applicable = applicableVersionOn(entries as VersionTimelineEntry[], String(request.data && object(request.data) ? request.data.receivedOn : ''))
@@ -136,14 +142,6 @@ async function create(deps: ServerDeps, uid: string, request: NonNullable<Return
       if (!validation.ok) return json(422,{error:'invalid-revenue',fields:validation.fields})
       const data = validation.data
       const digest = revenuePayloadDigest(data)
-      if (marker.exists) {
-        if (marker.get('operation') !== 'revenue.create' || marker.get('actorUid') !== uid ||
-            marker.get('requestId') !== requestId || marker.get('payloadDigest') !== digest ||
-            typeof marker.get('revenueId') !== 'string') return json(409,{error:'idempotency-conflict'})
-        const saved = await tx.get(revenueCollection.doc(marker.get('revenueId')))
-        if (!responseRecord(saved,oscId,partnershipId)) return json(409,{error:'invalid-state'})
-        return json(200,{ok:true,created:false,revenue:{id:saved.id}})
-      }
       const revenueRef = revenueCollection.doc()
       const now=FieldValue.serverTimestamp()
       tx.create(revenueRef,{
