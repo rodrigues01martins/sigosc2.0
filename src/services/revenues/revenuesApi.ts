@@ -32,7 +32,6 @@ export function createRevenuesApi({getIdToken,fetch:fetcher,endpoint='/api/osc-r
       categoryId?:string;receivedFrom?:string;receivedTo?:string;pageSize?:number;cursor?:string
     }={}):Promise<RevenueApiResult<{items:RevenueView[],nextCursor:string|null}>>=>
       call('GET',new URLSearchParams(Object.entries({oscId,partnershipId,
-        ...options}).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)])))
-        as Promise<RevenueApiResult<{items:RevenueView[],nextCursor:string|null}>>,
+        ...options}).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)]))) as Promise<RevenueApiResult<{items:RevenueView[],nextCursor:string|null}>>,
   }
 }

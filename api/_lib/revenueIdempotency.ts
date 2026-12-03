@@ -52,7 +52,7 @@ export function encodeRevenueCursor(cursor: RevenueCursor, secret: string): stri
 export function decodeRevenueCursor(token: string, secret: string, nowSeconds: number): RevenueCursor | null {
   const key = cursorKey(secret)
   if (!key || !/^[A-Za-z0-9_-]{1,2048}\.[A-Za-z0-9_-]{43}$/.test(token)) return null
-  const [encoded, claimed] = token.split('.')
+  const [encoded = '', claimed = ''] = token.split('.')
   const actual = createHmac('sha256', key).update(CURSOR_DOMAIN + encoded).digest()
   const supplied = Buffer.from(claimed, 'base64url')
   if (supplied.length !== actual.length || !timingSafeEqual(supplied, actual)) return null
