@@ -78,6 +78,8 @@ export function OscSelector({ memberships, activeOscId, pendingOscId, onSelect }
 interface NavigationProps {
   route: OscRoute
   canManagePermissions: boolean
+  /** DEV-R02-M01-P03: administrador ou `financial.view` (exibição apenas; o servidor decide). */
+  canConsultConferences?: boolean
   /** DEV-02.1: parceria selecionada (contexto de trabalho), se houver. */
   selectedPartnershipId?: string | null
   onNavigate(route: OscRoute, partnershipId?: string): void
@@ -89,6 +91,7 @@ const LABEL: Record<OscRoute, string> = {
   parceria: 'Identificação da parceria',
   plano: 'Plano de Trabalho',
   indicadores: 'Monitoramento e Avaliação',
+  conferencias: 'Receitas · Conferências administrativas',
   usuarios: 'Usuários e permissões',
 }
 
@@ -96,12 +99,17 @@ const LABEL: Record<OscRoute, string> = {
  * Itens da Gestão da OSC; "Usuários e permissões" só para quem tem a competência.
  * Com uma parceria selecionada, "Identificação da parceria" leva a ela (contexto mantido).
  */
-export function OscNavigation({ route, canManagePermissions, selectedPartnershipId = null, onNavigate }: NavigationProps) {
+export function OscNavigation({ route, canManagePermissions, canConsultConferences = false, selectedPartnershipId = null, onNavigate }: NavigationProps) {
   const items: { route: OscRoute; icon: ReactNode }[] = [
     { route: 'identificacao', icon: <RecordIcon /> },
     { route: 'parcerias', icon: <LayersIcon /> },
     ...(selectedPartnershipId
-      ? [{ route: 'parceria' as const, icon: <RecordIcon /> }, { route: 'plano' as const, icon: <LayersIcon /> }, { route: 'indicadores' as const, icon: <RecordIcon /> }]
+      ? [
+          { route: 'parceria' as const, icon: <RecordIcon /> },
+          { route: 'plano' as const, icon: <LayersIcon /> },
+          { route: 'indicadores' as const, icon: <RecordIcon /> },
+          ...(canConsultConferences ? [{ route: 'conferencias' as const, icon: <LayersIcon /> }] : []),
+        ]
       : []),
     ...(canManagePermissions ? [{ route: 'usuarios' as const, icon: <UsersIcon /> }] : []),
   ]

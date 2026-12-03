@@ -15,5 +15,6 @@ export interface RevenueView {
   /** C01: versão do Plano usada e base da determinação; null em receitas anteriores ao C01 (schema 1). */
   planReference:RevenuePlanReference|null
 }
-export type RevenueApiFailure={ok:false,error:string,reason?:string,fields?:Record<string,string>}
+/** `conference` (DEC-UI-CONF-006/B): situação da conferência quando `error==='plan-version-indeterminate'`. */
+export type RevenueApiFailure={ok:false,error:string,reason?:string,fields?:Record<string,string>,conference?:string}
 export type RevenueApiResult<T>=({ok:true}&T)|RevenueApiFailure

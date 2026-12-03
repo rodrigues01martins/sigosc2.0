@@ -20,6 +20,7 @@ export function createRevenuesApi({getIdToken,fetch:fetcher,endpoint='/api/osc-r
     try{payload=await response.json() as Record<string,unknown>}catch{return {ok:false,error:'unavailable'}}
     if(!response.ok) return {ok:false,error:String(payload.error??'unknown'),
       reason:typeof payload.reason==='string'?payload.reason:undefined,
+      conference:typeof payload.conference==='string'?payload.conference:undefined,
       fields:payload.fields&&typeof payload.fields==='object'?payload.fields as Record<string,string>:undefined}
     return {ok:true,...payload}
   }

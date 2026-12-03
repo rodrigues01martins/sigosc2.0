@@ -3,6 +3,7 @@ import { AuthProvider } from './components/AuthProvider.tsx'
 import { OrganizationProvider } from './components/OrganizationProvider.tsx'
 import { PartnershipsProvider } from './components/PartnershipsProvider.tsx'
 import { PermissionsApiProvider } from './components/PermissionsApiProvider.tsx'
+import { RevenuePlanConferencesProvider } from './components/RevenuePlanConferencesProvider.tsx'
 import { WorkPlansProvider } from './components/WorkPlansProvider.tsx'
 import { environmentValidation } from './config/environment.ts'
 import type { AuthContextValue } from './hooks/authContext.ts'
@@ -10,6 +11,7 @@ import { getAuthService, getAuthStore } from './services/auth/index.ts'
 import { getOrganizationStore } from './services/organizations/index.ts'
 import { getPartnershipDependencies } from './services/partnerships/index.ts'
 import { getPermissionsApi } from './services/permissions/index.ts'
+import { getRevenuePlanConferencesApi } from './services/revenuePlanConferences/index.ts'
 import { getWorkPlanDependencies } from './services/workPlans/index.ts'
 
 /** Dependências reais (criadas uma única vez por carregamento). */
@@ -18,6 +20,7 @@ const organizationStore = getOrganizationStore()
 const permissionsApi = getPermissionsApi()
 const partnerships = getPartnershipDependencies()
 const workPlans = getWorkPlanDependencies()
+const revenuePlanConferences = getRevenuePlanConferencesApi()
 
 function App() {
   return (
@@ -26,7 +29,9 @@ function App() {
         <PermissionsApiProvider api={permissionsApi}>
           <PartnershipsProvider value={partnerships}>
             <WorkPlansProvider value={workPlans}>
-              <AuthGate environment={environmentValidation.environment} />
+              <RevenuePlanConferencesProvider api={revenuePlanConferences}>
+                <AuthGate environment={environmentValidation.environment} />
+              </RevenuePlanConferencesProvider>
             </WorkPlansProvider>
           </PartnershipsProvider>
         </PermissionsApiProvider>

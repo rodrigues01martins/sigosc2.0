@@ -1,0 +1,107 @@
+/* DEV-R02-M01-P03 — Conferências Administrativas: somente tokens do DS homologado (ds.module.css). */
+.breadcrumb ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+  color: var(--ds-fg-muted);
+}
+.breadcrumb li + li::before {
+  content: '›';
+  margin-right: var(--ds-space-2);
+  color: var(--ds-neutral-500);
+}
+.breadcrumb li {
+  display: flex;
+  align-items: baseline;
+}
+/* Item navegável da trilha: mesmo alinhamento e corpo do texto ao redor. */
+.breadcrumb li button {
+  padding: 0;
+  margin: 0;
+  min-height: 0;
+  font-size: inherit;
+}
+.breadcrumb [aria-current='page'] {
+  color: var(--ds-fg-default);
+  font-weight: 600;
+}
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ds-space-4);
+}
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+}
+.state {
+  border: 1px solid var(--ds-neutral-500);
+  background: var(--ds-neutral-0);
+  color: var(--ds-neutral-800);
+}
+.stateDraft {
+  border: 1px dashed var(--ds-neutral-500);
+  background: var(--ds-neutral-0);
+  color: var(--ds-neutral-800);
+}
+.applicable {
+  border: 1px solid var(--ds-feedback-success-fg);
+  background: var(--ds-feedback-success-bg);
+  color: var(--ds-feedback-success-fg);
+}
+.notApplicable {
+  border: 1px solid var(--ds-neutral-600);
+  background: var(--ds-neutral-100);
+  color: var(--ds-neutral-800);
+}
+.indeterminate {
+  border: 1px solid var(--ds-feedback-warning-fg);
+  background: var(--ds-feedback-warning-bg);
+  color: var(--ds-feedback-warning-fg);
+}
+.notEvaluated {
+  border: 1px dashed var(--ds-neutral-500);
+  background: var(--ds-neutral-0);
+  color: var(--ds-neutral-600);
+}
+.sections {
+  display: grid;
+  gap: var(--ds-space-5);
+}
+.related {
+  margin: 0;
+  padding-left: var(--ds-space-5);
+}
+.related li + li {
+  margin-top: var(--ds-space-2);
+}
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+}
+@media (max-width: 640px) {
+  .actions > * {
+    flex: 1 1 100%;
+  }
+}
+
+/* Título da tela recebe foco programático (tabIndex -1) para leitores de tela; não é controle interativo. */
+.screenTitle:focus {
+  outline: none;
+}
+/* Contém os textos só para leitores de tela (posição absoluta) dentro da rolagem horizontal da tabela. */
+.tableWrap {
+  position: relative;
+}

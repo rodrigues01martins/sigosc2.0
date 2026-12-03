@@ -22,5 +22,9 @@ export const PAGE_META = {
   parceria: { title: 'Identificação da Parceria', description: 'Consulta das informações de identificação, situação e vigência da parceria.' },
   plano: { title: 'Plano de Trabalho', description: 'Consulta e cadastro estruturado do Plano de Trabalho aprovado.' },
   indicadores: { title: 'Monitoramento e Avaliação', description: 'Indicadores previstos no Plano de Trabalho vigente.' },
+  conferencias: {
+    title: 'Conferências Administrativas',
+    description: 'Execução Financeira › Receitas: versão do Plano aplicável quando a determinação automática não é possível.',
+  },
   usuarios: { title: 'Usuários e Permissões', description: 'Administração de vínculos e permissões no nível da OSC' },
 } as const

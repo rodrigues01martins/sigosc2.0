@@ -9,6 +9,8 @@ import { AuthProvider } from '../../src/components/AuthProvider.tsx'
 import { OrganizationProvider } from '../../src/components/OrganizationProvider.tsx'
 import { PartnershipsProvider } from '../../src/components/PartnershipsProvider.tsx'
 import { PermissionsApiProvider } from '../../src/components/PermissionsApiProvider.tsx'
+import { RevenuePlanConferencesProvider } from '../../src/components/RevenuePlanConferencesProvider.tsx'
+import type { RevenuePlanConferencesApi } from '../../src/services/revenuePlanConferences/types.ts'
 import { WorkPlansProvider } from '../../src/components/WorkPlansProvider.tsx'
 import { sanitizePermissions } from '../../src/domain/authorization.ts'
 import { createAuthService } from '../../src/services/auth/authService.ts'
@@ -43,9 +45,15 @@ export interface RenderOptions {
   pageSize?: number
   /** DEV-02.2: Planos estruturados simulados. */
   workPlans?: Parameters<typeof createFakeWorkPlans>[0]
+  /** DEV-R02-M01-P03: cliente de conferências (padrão: falha fechada, nenhuma rede). */
+  conferences?: RevenuePlanConferencesApi
 }
 
-export function renderOscApp(user: TestUser, { suspendAlfa = false, forge, storage = createMemorySelectionStorage(), prepare, partnerships, pageSize, workPlans }: RenderOptions = {}) {
+
+export function renderOscApp(user: TestUser, { suspendAlfa = false, forge, storage = createMemorySelectionStorage(), prepare, partnerships, pageSize, workPlans, conferences: conferencesOption }: RenderOptions = {}) {
+  // Padrão: falha fechada, nenhuma rede.
+  const unavailable = async () => ({ ok: false as const, error: 'unavailable' as const, status: null })
+  const conferences: RevenuePlanConferencesApi = conferencesOption ?? { list: unavailable, get: unavailable, create: unavailable, update: unavailable, finalize: unavailable }
   const fakeAuth = createFakeAuthSdk({ accounts: Object.values(ALL_USERS).map((u) => ({ ...u })), persistedUser: { ...user } })
   const authService = createAuthService(fakeAuth.auth, fakeAuth.sdk)
   const authStore = createAuthStore(authService)
@@ -90,7 +98,9 @@ export function renderOscApp(user: TestUser, { suspendAlfa = false, forge, stora
           <PermissionsApiProvider api={api}>
             <PartnershipsProvider value={partnershipDependencies}>
               <WorkPlansProvider value={workPlanDependencies}>
-                <AuthGate environment="test" />
+                <RevenuePlanConferencesProvider api={conferences}>
+                  <AuthGate environment="test" />
+                </RevenuePlanConferencesProvider>
               </WorkPlansProvider>
             </PartnershipsProvider>
           </PermissionsApiProvider>

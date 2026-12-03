@@ -18,6 +18,8 @@ import { NoMembershipState, NoSelectableState, SelectOscPrompt, SuspensionBlocke
 import { PartnershipIdentificationPage } from './partnerships/PartnershipIdentificationPage.tsx'
 import { PartnershipsPage } from './partnerships/PartnershipsPage.tsx'
 import { IndicatorsPage } from './workPlans/IndicatorsPage.tsx'
+import { conferenceUiAccess } from './revenues/conferenceAccess.ts'
+import { ConferencesPage } from './revenues/ConferencesPage.tsx'
 import { WorkPlanPage } from './workPlans/WorkPlanPage.tsx'
 import { UsersPermissionsPage } from './UsersPermissionsPage.tsx'
 
@@ -133,7 +135,13 @@ export function OscWorkspace({ environmentLabel }: { environmentLabel: string })
             navigate('parceria', p.id)
           }
           navigation = (
-            <OscNavigation route={route} canManagePermissions={canManage} selectedPartnershipId={selected?.id ?? null} onNavigate={navigate} />
+            <OscNavigation
+              route={route}
+              canManagePermissions={canManage}
+              canConsultConferences={conferenceUiAccess(context).consult}
+              selectedPartnershipId={selected?.id ?? null}
+              onNavigate={navigate}
+            />
           )
           title = PAGE_META[route].title
           description = PAGE_META[route].description
@@ -194,6 +202,22 @@ export function OscWorkspace({ environmentLabel }: { environmentLabel: string })
                 onNotFound={() => setSelection((current) => (current?.id === location.partnershipId ? null : current))}
                 onBack={() => navigate('parcerias')}
                 onOpenPlan={() => navigate('plano', location.partnershipId ?? '')}
+              />
+            ) : route === 'conferencias' ? (
+              <ConferencesPage
+                key={location.partnershipId ?? ''}
+                context={context}
+                currentUid={user?.uid ?? null}
+                oscName={active.organization.name}
+                partnershipId={location.partnershipId ?? ''}
+                partnershipLabel={partnershipLabel}
+                location={location.conference ?? { kind: 'invalid' }}
+                onNavigate={(next) => navigate('conferencias', location.partnershipId ?? '', next)}
+                onResolved={(p) => {
+                  if (selected?.id !== p.id || selected.status !== administrativeStatusLabel(p.administrativeStatus)) {
+                    setSelection({ oscId: active.oscId, id: p.id, title: partnershipTitle(p), status: administrativeStatusLabel(p.administrativeStatus) })
+                  }
+                }}
               />
             ) : route === 'usuarios' ? (
               canManage ? (
