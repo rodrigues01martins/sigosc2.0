@@ -26,5 +26,9 @@ export const PAGE_META = {
     title: 'Conferências Administrativas',
     description: 'Execução Financeira › Receitas: versão do Plano aplicável quando a determinação automática não é possível.',
   },
+  'conferencias-selecao': {
+    title: 'Conferências Administrativas',
+    description: 'Execução Financeira › Receitas: selecione a parceria para consultar ou registrar conferências.',
+  },
   usuarios: { title: 'Usuários e Permissões', description: 'Administração de vínculos e permissões no nível da OSC' },
 } as const

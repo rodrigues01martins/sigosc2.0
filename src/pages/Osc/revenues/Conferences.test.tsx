@@ -8,9 +8,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { memberPath, OSCS, USERS } from '../../../../tests/support/organizationFixtures.ts'
 import { PERMISSION_USERS } from '../../../../tests/support/permissionFixtures.ts'
 import { renderOscApp, type RenderOptions, type TestUser } from '../../../../tests/support/renderOscApp.tsx'
+import { conference, draft, fakeApi, fakeContext, must, rpc } from '../../../../tests/support/fakeRevenuePlanConferences.ts'
 import type { AuthorizationContext } from '../../../domain/authorization.ts'
 import { createMemorySelectionStorage } from '../../../services/organizations/selectionStorage.ts'
-import type { ConferenceFailure, ConferenceInput, ConferenceView, RevenuePlanConferencesApi } from '../../../services/revenuePlanConferences/types.ts'
+import type { ConferenceInput } from '../../../services/revenuePlanConferences/types.ts'
 import { RevenuePlanBlockNotice } from './RevenuePlanBlockNotice.tsx'
 import { blockAudience, conferenceBlockOf } from './revenuePlanBlock.ts'
 
@@ -23,99 +24,14 @@ const ALFA = OSCS.ALFA.id
 const P = 'pAlfaColaboracao06'
 const ADMIN = USERS.MULTI
 const OP = PERMISSION_USERS.OPERATOR
-const rpc = (n: number) => `rpc_${n.toString(16).padStart(64, '0')}`
 const A = rpc(0xa1)
 const B = rpc(0xb2)
 const D = rpc(0xd4)
-
-function conference(id: string, over: Partial<ConferenceView> = {}): ConferenceView {
-  return {
-    id,
-    status: 'finalized',
-    workPlanId: 'original',
-    periodStart: '2026-03-01',
-    periodEnd: '2026-06-30',
-    documentaryStatus: 'Aditivo assinado sem data de efeitos.',
-    justification: `Fundamentação fictícia própria de ${id.slice(-4)}.`,
-    documentReference: 'Processo fictício 001/2026, fls. 10-12',
-    supersedes: [],
-    supersededBy: [],
-    revalidation: 'applicable',
-    createdBy: ADMIN.uid,
-    finalizedBy: ADMIN.uid,
-    finalizedAt: '2026-04-10T12:00:00.000Z',
-    revision: 2,
-    createdAt: '2026-04-09T12:00:00.000Z',
-    updatedBy: ADMIN.uid,
-    updatedAt: '2026-04-10T12:00:00.000Z',
-    ...over,
-  }
-}
-function must<T>(value: T | undefined | null): T {
-  if (value === undefined || value === null) throw new Error('valor esperado ausente')
-  return value
-}
-const draft = (id: string, over: Partial<ConferenceView> = {}) =>
-  conference(id, { status: 'draft', revalidation: null, finalizedBy: null, finalizedAt: null, documentReference: null, revision: 1, ...over })
-
-/** API simulada: guarda estado, registra chamadas e permite injetar falhas por operação. */
-function fakeApi(initial: ConferenceView[], { viewer = 'admin' as 'admin' | 'financial' } = {}) {
-  const store = new Map(initial.map((c) => [c.id, c]))
-  const calls: { op: string; args: unknown[] }[] = []
-  const failNext: Partial<Record<'list' | 'get' | 'create' | 'update' | 'finalize', ConferenceFailure>> = {}
-  /** Leituras repetem a falha até serem liberadas (o StrictMode executa os efeitos duas vezes). */
-  const failReads: Partial<Record<'list' | 'get', ConferenceFailure>> = {}
-  let counter = 0x100
-  const visible = (c: ConferenceView) => viewer === 'admin' || c.status === 'finalized'
-  const take = (op: keyof typeof failNext) => {
-    const f = failNext[op]
-    failNext[op] = undefined
-    return f
-  }
-  const api: RevenuePlanConferencesApi = {
-    async list(...args) {
-      calls.push({ op: 'list', args })
-      return failReads.list ?? { ok: true, items: [...store.values()].filter(visible) }
-    },
-    async get(...args) {
-      calls.push({ op: 'get', args })
-      const c = store.get(args[2])
-      return failReads.get ?? (c && visible(c) ? { ok: true, conference: c } : { ok: false, error: 'not-found', status: 404 })
-    },
-    async create(oscId, partnershipId, requestId, data) {
-      calls.push({ op: 'create', args: [oscId, partnershipId, requestId, data] })
-      const f = take('create')
-      if (f) return f
-      const id = rpc(counter++)
-      store.set(id, draft(id, { ...data, documentReference: data.documentReference, revision: 1 }))
-      return { ok: true, conference: { id, revision: 1, changed: true } }
-    },
-    async update(oscId, partnershipId, id, expectedRevision, requestId, data) {
-      calls.push({ op: 'update', args: [oscId, partnershipId, id, expectedRevision, requestId, data] })
-      const f = take('update')
-      if (f) return f
-      const c = must(store.get(id))
-      if (c.revision !== expectedRevision) return { ok: false, error: 'stale', status: 409, revision: c.revision ?? undefined }
-      store.set(id, { ...c, ...data, revision: expectedRevision + 1 })
-      return { ok: true, conference: { id, revision: expectedRevision + 1, changed: true } }
-    },
-    async finalize(oscId, partnershipId, id, expectedRevision, requestId) {
-      calls.push({ op: 'finalize', args: [oscId, partnershipId, id, expectedRevision, requestId] })
-      const f = take('finalize')
-      if (f) return f
-      const c = must(store.get(id))
-      store.set(id, { ...c, status: 'finalized', revalidation: 'applicable', finalizedBy: ADMIN.uid, finalizedAt: '2026-05-01T12:00:00.000Z', revision: expectedRevision + 1 })
-      return { ok: true, conference: { id, revision: expectedRevision + 1, changed: true } }
-    },
-  }
-  return { api, store, calls, failNext, failReads, ops: () => calls.map((c) => c.op) }
-}
-
 /** Administrador de ALFA (sem `financial.view`) com ALFA já selecionada; permissões extras opcionais. */
 function adminOptions(permissions: string[] = [], extra: RenderOptions = {}): RenderOptions {
   const storage = createMemorySelectionStorage()
   storage.write(ADMIN.uid, ALFA)
-  return { storage, forge: { permissions }, ...extra }
+  return { storage, forge: { permissions }, revenueContext: fakeContext().api, ...extra }
 }
 function operatorOptions(permissions: string[], extra: RenderOptions = {}): RenderOptions {
   return {
@@ -191,8 +107,9 @@ describe('Rascunho, edição e conclusão direta (DEC-UI-CONF-002/A e 004/A)', (
     await heading('Nova conferência')
     // Três seções do formulário único.
     expect(screen.getAllByRole('group').map((g) => g.querySelector('legend')?.textContent)).toEqual(['1. Versão e intervalo', '2. Fundamentação documental', '3. Substituições'])
-    // Sem work-plan.view: identificação manual, sinalizada como NÃO verificada.
-    expect(screen.getByText(/NÃO é verificada pela interface/)).toBeTruthy()
+    // DEC-UI-CONF-008/B: versões da consulta contextual; nenhuma escolhida automaticamente.
+    await screen.findByRole('option', { name: /Versão 2 \(v2\)/ })
+    expect((screen.getByLabelText('Versão do Plano de Trabalho') as HTMLSelectElement).value).toBe('')
     fill('Versão do Plano de Trabalho', 'v2')
     fireEvent.click(screen.getByRole('button', { name: 'Salvar rascunho' }))
     expect(await heading('Editar rascunho')).toBeTruthy()
@@ -201,32 +118,7 @@ describe('Rascunho, edição e conclusão direta (DEC-UI-CONF-002/A e 004/A)', (
     expect((create.args[3] as ConferenceInput).workPlanId).toBe('v2')
     expect((create.args[3] as ConferenceInput).justification).toBeNull()
     expect(window.location.hash).toMatch(/\/receitas\/conferencias\/rpc_[0-9a-f]{64}\/editar$/)
-    expect((screen.getByLabelText('Versão do Plano de Trabalho') as HTMLInputElement).value).toBe('v2')
-  })
-
-  it('P03-U20 — com work-plan.view: seleção entre versões FINALIZADAS; sem a permissão, nenhuma leitura do Plano', async () => {
-    const f = fakeApi([])
-    const { workPlans } = open(
-      '/nova',
-      ADMIN,
-      adminOptions(['work-plan.view'], {
-        conferences: f.api,
-        workPlans: [
-          { oscId: ALFA, partnershipId: P, status: 'finalized' },
-          { oscId: ALFA, partnershipId: P, sequence: 2, status: 'in-registration' },
-        ],
-      }),
-    )
-    await heading('Nova conferência')
-    const select = (await screen.findByLabelText('Versão do Plano de Trabalho')) as HTMLSelectElement
-    expect(select.tagName).toBe('SELECT')
-    expect([...select.options].map((o) => o.textContent)).toEqual(['Não informada', 'Versão original (original)'])
-    expect(workPlans.reads.length).toBeGreaterThan(0)
-    cleanup()
-    const second = open('/nova', ADMIN, adminOptions([], { conferences: fakeApi([]).api, workPlans: [{ oscId: ALFA, partnershipId: P, status: 'finalized' }] }))
-    await heading('Nova conferência')
-    expect(screen.getByLabelText('Versão do Plano de Trabalho').tagName).toBe('INPUT')
-    expect(second.workPlans.reads).toEqual([])
+    await waitFor(() => expect((screen.getByLabelText('Versão do Plano de Trabalho') as HTMLSelectElement).value).toBe('v2'))
   })
 
   it('P03-U07 — conclusão direta, sem modal: salva alterações pendentes e conclui com a revisão nova', async () => {

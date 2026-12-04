@@ -19,7 +19,9 @@ import { PartnershipIdentificationPage } from './partnerships/PartnershipIdentif
 import { PartnershipsPage } from './partnerships/PartnershipsPage.tsx'
 import { IndicatorsPage } from './workPlans/IndicatorsPage.tsx'
 import { conferenceUiAccess } from './revenues/conferenceAccess.ts'
+import { ConferencePartnershipPicker } from './revenues/ConferencePartnershipPicker.tsx'
 import { ConferencesPage } from './revenues/ConferencesPage.tsx'
+import { decideConferenceContextAccess } from '../../domain/revenuePlanContext.ts'
 import { WorkPlanPage } from './workPlans/WorkPlanPage.tsx'
 import { UsersPermissionsPage } from './UsersPermissionsPage.tsx'
 
@@ -139,6 +141,7 @@ export function OscWorkspace({ environmentLabel }: { environmentLabel: string })
               route={route}
               canManagePermissions={canManage}
               canConsultConferences={conferenceUiAccess(context).consult}
+              canSelectConferencePartnership={decideConferenceContextAccess(context).allowed}
               selectedPartnershipId={selected?.id ?? null}
               onNavigate={navigate}
             />
@@ -213,11 +216,19 @@ export function OscWorkspace({ environmentLabel }: { environmentLabel: string })
                 partnershipLabel={partnershipLabel}
                 location={location.conference ?? { kind: 'invalid' }}
                 onNavigate={(next) => navigate('conferencias', location.partnershipId ?? '', next)}
+                onChoosePartnership={() => navigate('conferencias-selecao')}
                 onResolved={(p) => {
                   if (selected?.id !== p.id || selected.status !== administrativeStatusLabel(p.administrativeStatus)) {
                     setSelection({ oscId: active.oscId, id: p.id, title: partnershipTitle(p), status: administrativeStatusLabel(p.administrativeStatus) })
                   }
                 }}
+              />
+            ) : route === 'conferencias-selecao' ? (
+              <ConferencePartnershipPicker
+                key={active.oscId}
+                context={context}
+                oscName={active.organization.name}
+                onSelect={(p) => navigate('conferencias', p.id)}
               />
             ) : route === 'usuarios' ? (
               canManage ? (

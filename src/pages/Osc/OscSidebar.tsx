@@ -80,6 +80,11 @@ interface NavigationProps {
   canManagePermissions: boolean
   /** DEV-R02-M01-P03: administrador ou `financial.view` (exibição apenas; o servidor decide). */
   canConsultConferences?: boolean
+  /**
+   * DEV-R02-M01-P03-C01: administrador — acesso às Conferências pela SELEÇÃO CONTEXTUAL de parceria, mesmo sem
+   * parceria selecionada e sem `partnerships.view`. Não habilita os demais itens da parceria.
+   */
+  canSelectConferencePartnership?: boolean
   /** DEV-02.1: parceria selecionada (contexto de trabalho), se houver. */
   selectedPartnershipId?: string | null
   onNavigate(route: OscRoute, partnershipId?: string): void
@@ -92,6 +97,7 @@ const LABEL: Record<OscRoute, string> = {
   plano: 'Plano de Trabalho',
   indicadores: 'Monitoramento e Avaliação',
   conferencias: 'Receitas · Conferências administrativas',
+  'conferencias-selecao': 'Receitas · Conferências administrativas',
   usuarios: 'Usuários e permissões',
 }
 
@@ -99,7 +105,7 @@ const LABEL: Record<OscRoute, string> = {
  * Itens da Gestão da OSC; "Usuários e permissões" só para quem tem a competência.
  * Com uma parceria selecionada, "Identificação da parceria" leva a ela (contexto mantido).
  */
-export function OscNavigation({ route, canManagePermissions, canConsultConferences = false, selectedPartnershipId = null, onNavigate }: NavigationProps) {
+export function OscNavigation({ route, canManagePermissions, canConsultConferences = false, canSelectConferencePartnership = false, selectedPartnershipId = null, onNavigate }: NavigationProps) {
   const items: { route: OscRoute; icon: ReactNode }[] = [
     { route: 'identificacao', icon: <RecordIcon /> },
     { route: 'parcerias', icon: <LayersIcon /> },
@@ -108,9 +114,11 @@ export function OscNavigation({ route, canManagePermissions, canConsultConferenc
           { route: 'parceria' as const, icon: <RecordIcon /> },
           { route: 'plano' as const, icon: <LayersIcon /> },
           { route: 'indicadores' as const, icon: <RecordIcon /> },
-          ...(canConsultConferences ? [{ route: 'conferencias' as const, icon: <LayersIcon /> }] : []),
+          ...(canConsultConferences && !canSelectConferencePartnership ? [{ route: 'conferencias' as const, icon: <LayersIcon /> }] : []),
         ]
       : []),
+    // Administrador: um único item, que leva à seleção contextual (a parceria escolhida abre a rota da parceria).
+    ...(canSelectConferencePartnership ? [{ route: 'conferencias-selecao' as const, icon: <LayersIcon /> }] : []),
     ...(canManagePermissions ? [{ route: 'usuarios' as const, icon: <UsersIcon /> }] : []),
   ]
   return (
@@ -120,7 +128,7 @@ export function OscNavigation({ route, canManagePermissions, canConsultConferenc
           <button
             type="button"
             className={styles.navItem}
-            aria-current={route === item.route ? 'page' : undefined}
+            aria-current={route === item.route || (item.route === 'conferencias-selecao' && route === 'conferencias') ? 'page' : undefined}
             onClick={() => onNavigate(item.route, isPartnershipRoute(item.route) ? (selectedPartnershipId ?? undefined) : undefined)}
           >
             {item.icon}

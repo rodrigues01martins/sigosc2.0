@@ -3,16 +3,21 @@ import ds from '../../../components/ds/ds.module.css'
 import { MAX_CONFERENCE_TEXT, MAX_SUPERSEDED_CONFERENCES } from '../../../domain/revenuePlanConferences.ts'
 import { useRevenuePlanConferencesApi } from '../../../hooks/revenuePlanConferencesContext.ts'
 import type { ConferenceFailure, ConferenceInput, ConferenceView } from '../../../services/revenuePlanConferences/types.ts'
+import type { ContextVersion } from '../../../services/revenuePlanContext/types.ts'
 import partnershipStyles from '../partnerships/Partnerships.module.css'
 import { ConferenceBadges } from './ConferenceBadges.tsx'
 import styles from './Conferences.module.css'
-import { FIELD_LABEL, failureText, fieldErrorText, intervalText, shortId, versionText } from './conferenceLabels.ts'
+import { FIELD_LABEL, contextVersionText, failureText, fieldErrorText, intervalText, shortId, versionText } from './conferenceLabels.ts'
 import { useOperationIdentity } from './useOperationIdentity.ts'
 
-/** Fonte das versões: lista autorizada (`work-plan.view`) ou identificação manual NÃO verificada. */
+/**
+ * DEC-UI-CONF-008/B: versões finalizadas da consulta contextual do administrador. Falha NUNCA vira lista
+ * vazia nem identificação manual não verificada.
+ */
 export type VersionSource =
-  | { readonly kind: 'list'; readonly versions: readonly { id: string; label: string }[] }
-  | { readonly kind: 'manual'; readonly reason: 'no-permission' | 'unavailable' }
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'list'; readonly versions: readonly ContextVersion[] }
+  | { readonly kind: 'failed'; readonly text: string }
 
 interface Props {
   oscId: string
@@ -26,6 +31,8 @@ interface Props {
   versionSource: VersionSource
   /** Recarrega o rascunho do servidor (ação explícita após revisão desatualizada). */
   onReload(): void
+  /** Nova consulta das versões (lista vazia ou falha). */
+  onRetryVersions(): void
   onSavedNew(id: string): void
   onFinalized(id: string): void
   onCancel(): void
@@ -60,7 +67,7 @@ type Notice = { kind: 'success' | 'warning' | 'error'; text: string } | null
  * (DEC-UI-CONF-004/A: sem modal, revisão extra ou declaração adicional). Nada é dado como gravado antes
  * da confirmação do servidor; dados locais nunca são descartados em silêncio.
  */
-export function ConferenceForm({ oscId, partnershipId, initial, prefillSupersedes, candidates, versionSource, onReload, onSavedNew, onFinalized, onCancel, onOpen }: Props) {
+export function ConferenceForm({ oscId, partnershipId, initial, prefillSupersedes, candidates, versionSource, onReload, onRetryVersions, onSavedNew, onFinalized, onCancel, onOpen }: Props) {
   const api = useRevenuePlanConferencesApi()
   const { idFor, settle } = useOperationIdentity()
   const id = useId()
@@ -220,30 +227,51 @@ export function ConferenceForm({ oscId, partnershipId, initial, prefillSupersede
         <fieldset className={partnershipStyles.fieldset}>
           <legend className={ds.cardTitle}>1. Versão e intervalo</legend>
           <div className={partnershipStyles.formGrid}>
-            <div className={partnershipStyles.formField}>
+            <div className={`${partnershipStyles.formField} ${styles.wideField}`}>
               <label className={partnershipStyles.label} htmlFor={`${id}-workPlanId`}>
                 {FIELD_LABEL.workPlanId}
               </label>
-              {versionSource.kind === 'list' ? (
-                <select id={`${id}-workPlanId`} className={partnershipStyles.select} value={values.workPlanId} aria-invalid={errors.workPlanId ? true : undefined} aria-describedby={describe('workPlanId')} onChange={(e) => set('workPlanId', e.target.value)}>
-                  <option value="">Não informada</option>
-                  {versionOptions.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label}
-                    </option>
-                  ))}
-                  {values.workPlanId && !versionOptions.some((v) => v.id === values.workPlanId) ? <option value={values.workPlanId}>{versionText(values.workPlanId)} (não localizada)</option> : null}
-                </select>
-              ) : (
-                <>
-                  <input id={`${id}-workPlanId`} className={partnershipStyles.input} value={values.workPlanId} placeholder="original, v2, v3…" autoComplete="off" aria-invalid={errors.workPlanId ? true : undefined} aria-describedby={[`${id}-workPlanId-hint`, describe('workPlanId')].filter(Boolean).join(' ')} onChange={(e) => set('workPlanId', e.target.value)} />
-                  <p id={`${id}-workPlanId-hint`} className={partnershipStyles.hint}>
-                    {versionSource.reason === 'no-permission'
-                      ? 'Sem a consulta do Plano de Trabalho, a versão é informada pelo identificador e NÃO é verificada pela interface; o servidor a valida na conclusão.'
-                      : 'Não foi possível consultar as versões agora: informe o identificador. Ele NÃO foi verificado; o servidor o valida na conclusão.'}
-                  </p>
-                </>
-              )}
+              <select
+                id={`${id}-workPlanId`}
+                className={partnershipStyles.select}
+                value={values.workPlanId}
+                aria-invalid={errors.workPlanId ? true : undefined}
+                aria-describedby={[`${id}-workPlanId-hint`, describe('workPlanId')].filter(Boolean).join(' ')}
+                onChange={(e) => set('workPlanId', e.target.value)}
+              >
+                {/* DEC-UI-CONF-008/B: nenhuma versão é escolhida automaticamente. */}
+                <option value="">Não informada</option>
+                {versionOptions.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {contextVersionText(v)}
+                  </option>
+                ))}
+                {values.workPlanId && !versionOptions.some((v) => v.id === values.workPlanId) ? (
+                  <option value={values.workPlanId}>{versionText(values.workPlanId)} (não localizada entre as versões finalizadas)</option>
+                ) : null}
+              </select>
+              <p id={`${id}-workPlanId-hint`} className={partnershipStyles.hint}>
+                Versões FINALIZADAS do Plano, inclusive substituídas. A lista não indica qual se aplica ao intervalo: o servidor verifica na conclusão.
+              </p>
+              {versionSource.kind === 'loading' ? (
+                <p className={ds.muted} role="status">
+                  Consultando versões do Plano de Trabalho…
+                </p>
+              ) : versionSource.kind === 'failed' ? (
+                <div className={ds.error} role="alert">
+                  <p>{versionSource.text}</p>
+                  <button type="button" className={ds.secondary} onClick={onRetryVersions}>
+                    Consultar versões novamente
+                  </button>
+                </div>
+              ) : versionOptions.length === 0 ? (
+                <div className={ds.notice} role="status">
+                  <p>Nenhuma versão finalizada do Plano de Trabalho foi encontrada para esta parceria. Sem versão, a conferência não pode ser concluída.</p>
+                  <button type="button" className={ds.secondary} onClick={onRetryVersions}>
+                    Consultar versões novamente
+                  </button>
+                </div>
+              ) : null}
               {errorText('workPlanId')}
             </div>
             <div className={partnershipStyles.formField}>

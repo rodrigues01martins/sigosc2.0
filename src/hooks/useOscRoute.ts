@@ -8,7 +8,13 @@ import { useCallback, useMemo, useSyncExternalStore } from 'react'
  * da parceria é SEMPRE consultado sob a OSC ativa (as Security Rules decidem).
  */
 export const OSC_ROUTES = ['identificacao', 'parcerias', 'usuarios'] as const
-export type OscRoute = (typeof OSC_ROUTES)[number] | 'parceria' | 'plano' | 'indicadores' | 'conferencias'
+export type OscRoute = (typeof OSC_ROUTES)[number] | 'parceria' | 'plano' | 'indicadores' | 'conferencias' | 'conferencias-selecao'
+
+/**
+ * DEV-R02-M01-P03-C01 (DEC-UI-CONF-007/B): `#/receitas/conferencias` — ponto de SELEÇÃO contextual da parceria
+ * para as Conferências Administrativas (não é um segundo módulo: a seleção leva à rota da parceria abaixo).
+ */
+export const CONFERENCE_SELECTION_HASH = 'receitas/conferencias'
 
 /** Rotas subordinadas a uma parceria (`#/parcerias/{id}[/plano|/indicadores|/receitas/conferencias…]`). */
 export const PARTNERSHIP_ROUTES = ['parceria', 'plano', 'indicadores', 'conferencias'] as const
@@ -65,6 +71,7 @@ function readHash(): string {
 }
 
 export function parseLocation(hash: string): OscLocation {
+  if (hash === CONFERENCE_SELECTION_HASH) return { route: 'conferencias-selecao', partnershipId: null }
   const conferences = /^parcerias\/([^/]+)\/receitas\/conferencias(\/.*)?$/.exec(hash)
   if (conferences) {
     let id: string
@@ -116,7 +123,9 @@ export function useOscRoute(): [OscLocation, (route: OscRoute, partnershipId?: s
         ? `parcerias/${encodeURIComponent(partnershipId)}${next === 'parceria' ? '' : `/${next}`}`
         : isPartnershipRoute(next)
           ? 'parcerias'
-          : next
+          : next === 'conferencias-selecao'
+            ? CONFERENCE_SELECTION_HASH
+            : next
     if (readHash() !== target || globalThis.location.hash === '') globalThis.location.hash = `/${target}`
   }, [])
   return [location, navigate]

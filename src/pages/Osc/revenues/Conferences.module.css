@@ -105,3 +105,25 @@
 .tableWrap {
   position: relative;
 }
+/* DEV-R02-M01-P03-C01 — seleção contextual de parceria. */
+.picker {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--ds-space-2);
+}
+.pickerItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-md);
+}
+/* Versões têm descrição longa (sequência, efeitos e ativação): o campo ocupa a linha inteira da grade. */
+.wideField {
+  grid-column: 1 / -1;
+}

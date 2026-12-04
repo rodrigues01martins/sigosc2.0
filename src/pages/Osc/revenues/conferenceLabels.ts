@@ -1,7 +1,8 @@
 /** DEV-R02-M01-P03 — vocabulário das Conferências Administrativas (situação ≠ aplicabilidade: DEC-UI-CONF-003/B). */
 import { DENIAL_MESSAGE, type DenialReason } from '../../../domain/authorization.ts'
-import { isVersionId, versionLabel } from '../../../domain/workPlanVersions.ts'
+import { isVersionId, versionLabel, type StoredActivationStatus } from '../../../domain/workPlanVersions.ts'
 import type { ConferenceFailure, ConferenceStatus, Revalidation } from '../../../services/revenuePlanConferences/types.ts'
+import type { ContextFailure, ContextVersion } from '../../../services/revenuePlanContext/types.ts'
 
 export const STATUS_LABEL: Record<ConferenceStatus, string> = {
   draft: 'Rascunho',
@@ -122,4 +123,40 @@ export function failureText(f: ConferenceFailure): string {
     default:
       return 'Não foi possível concluir a operação.'
   }
+}
+
+/** DEV-R02-M01-P03-C01: falhas das consultas contextuais — nunca apresentadas como lista vazia. */
+export function contextFailureText(f: ContextFailure, scope: 'partnerships' | 'versions'): string {
+  const what = scope === 'partnerships' ? 'as parcerias' : 'as versões do Plano de Trabalho'
+  switch (f.error) {
+    case 'session-expired':
+      return 'Sua sessão expirou. Entre novamente para continuar.'
+    case 'network':
+      return `Sem resposta do servidor: não foi possível consultar ${what}. Verifique a conexão e tente novamente.`
+    case 'forbidden':
+      return denialText(f.reason)
+    case 'not-found':
+      return 'Parceria não localizada.'
+    case 'invalid-plan-state':
+      return 'O cadastro das versões do Plano de Trabalho está inconsistente: nenhuma versão pode ser oferecida com segurança. Nada foi corrigido automaticamente.'
+    case 'invalid-response':
+      return `O servidor devolveu dados fora do formato esperado ao consultar ${what}. Nada foi exibido como válido.`
+    default:
+      return `Serviço indisponível: não foi possível consultar ${what} agora. Tente novamente mais tarde; nenhum resultado foi presumido.`
+  }
+}
+
+/** Situação de ativação GRAVADA (cadastral). Não indica aplicabilidade a receitas. */
+export const ACTIVATION_LABEL: Record<StoredActivationStatus | 'none', string> = {
+  active: 'referência cadastral ativa',
+  superseded: 'substituída',
+  'pending-decision': 'pendente de decisão',
+  'awaiting-finalization': 'aguardando finalização',
+  none: 'situação de ativação não gravada',
+}
+
+/** "Versão 2 (v2) · efeitos desde 01/03/2026 · substituída" — tudo do servidor, nada presumido. */
+export function contextVersionText(v: ContextVersion): string {
+  const effects = v.sequence === 1 ? null : v.effectiveDate ? `efeitos desde ${brDate(v.effectiveDate)}` : 'data de efeitos não registrada'
+  return [`${versionLabel(v.sequence)} (${v.id})`, effects, ACTIVATION_LABEL[v.activationStatus ?? 'none']].filter(Boolean).join(' · ')
 }
