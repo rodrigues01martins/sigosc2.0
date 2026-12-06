@@ -44,7 +44,11 @@ async function authorize(tx: Transaction, db: Firestore, uid: string, oscId: str
 /** Somente os campos necessários à projeção e ao leitor íntegro de fatos (`partnershipFacts`). */
 const PARTNERSHIP_FIELDS = ['oscId', 'instrument', 'instrumentNumber', 'administrativeStatus', 'formalizationDate', 'termStart', 'termEnd'] as const
 
-async function partnerships(tx: Transaction, db: Firestore, oscId: string) {
+/**
+ * Leitura contextual das parcerias da OSC já AUTORIZADA pelo chamador (projeção mínima, ordem determinística).
+ * Compartilhada com o Serviço Contextual Financeiro (DEV-REC-E1) para não duplicar leitor nem projeção.
+ */
+export async function readContextPartnerships(tx: Transaction, db: Firestore, oscId: string): Promise<{ items: ContextPartnership[]; omitted: number }> {
   // Leitura limitada à coleção da OSC autorizada (sem consulta entre OSCs) e SEM limite silencioso:
   // a relação de parcerias de uma OSC é integralmente percorrida, projetando apenas os campos acima.
   const snaps = await tx.get(db.collection('oscs/' + oscId + '/partnerships').select(...PARTNERSHIP_FIELDS))
@@ -58,7 +62,11 @@ async function partnerships(tx: Transaction, db: Firestore, oscId: string) {
     else if (item !== 'not-financial') items.push(item)
   }
   // `omitted`: cadastros inconsistentes não oferecidos (nada é corrigido ou inventado), informados ao usuário.
-  return json(200, { ok: true, items: sortContextPartnerships(items), omitted })
+  return { items: sortContextPartnerships(items), omitted }
+}
+
+async function partnerships(tx: Transaction, db: Firestore, oscId: string) {
+  return json(200, { ok: true, ...(await readContextPartnerships(tx, db, oscId)) })
 }
 
 async function versions(tx: Transaction, db: Firestore, oscId: string, partnershipId: string) {
