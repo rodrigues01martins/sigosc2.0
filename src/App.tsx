@@ -1,5 +1,6 @@
 import { AuthGate } from './components/AuthGate.tsx'
 import { AuthProvider } from './components/AuthProvider.tsx'
+import { FinancialPartnershipContextProvider } from './components/FinancialPartnershipContextProvider.tsx'
 import { OrganizationProvider } from './components/OrganizationProvider.tsx'
 import { PartnershipsProvider } from './components/PartnershipsProvider.tsx'
 import { PermissionsApiProvider } from './components/PermissionsApiProvider.tsx'
@@ -9,6 +10,7 @@ import { WorkPlansProvider } from './components/WorkPlansProvider.tsx'
 import { environmentValidation } from './config/environment.ts'
 import type { AuthContextValue } from './hooks/authContext.ts'
 import { getAuthService, getAuthStore } from './services/auth/index.ts'
+import { getFinancialPartnershipContextApi } from './services/financialPartnershipContext/index.ts'
 import { getOrganizationStore } from './services/organizations/index.ts'
 import { getPartnershipDependencies } from './services/partnerships/index.ts'
 import { getPermissionsApi } from './services/permissions/index.ts'
@@ -24,6 +26,7 @@ const partnerships = getPartnershipDependencies()
 const workPlans = getWorkPlanDependencies()
 const revenuePlanConferences = getRevenuePlanConferencesApi()
 const revenuePlanContext = getRevenuePlanContextApi()
+const financialPartnershipContext = getFinancialPartnershipContextApi()
 
 function App() {
   return (
@@ -34,7 +37,9 @@ function App() {
             <WorkPlansProvider value={workPlans}>
               <RevenuePlanConferencesProvider api={revenuePlanConferences}>
                 <RevenuePlanContextProvider api={revenuePlanContext}>
-                  <AuthGate environment={environmentValidation.environment} />
+                  <FinancialPartnershipContextProvider api={financialPartnershipContext}>
+                    <AuthGate environment={environmentValidation.environment} />
+                  </FinancialPartnershipContextProvider>
                 </RevenuePlanContextProvider>
               </RevenuePlanConferencesProvider>
             </WorkPlansProvider>

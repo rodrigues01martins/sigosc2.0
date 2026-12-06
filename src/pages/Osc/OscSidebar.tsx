@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { RecordIcon, LayersIcon, UsersIcon } from '../../components/ds/icons.tsx'
-import { isPartnershipRoute, type OscRoute } from '../../hooks/useOscRoute.ts'
+import { isFinancialRoute, isPartnershipRoute, type OscRoute } from '../../hooks/useOscRoute.ts'
 import type { Membership } from '../../services/organizations/types.ts'
 import styles from '../../layouts/OscShell.module.css'
 import { PAGE_META } from './oscLabels.ts'
@@ -85,6 +85,11 @@ interface NavigationProps {
    * parceria selecionada e sem `partnerships.view`. Não habilita os demais itens da parceria.
    */
   canSelectConferencePartnership?: boolean
+  /**
+   * DEV-REC-E2: entrada "Receitas" — EXCLUSIVAMENTE `decideFinancialPartnershipContextAccess` (financial.view ou
+   * financial.edit). Independente de `partnerships.view` e das Conferências; exibição apenas (o servidor decide).
+   */
+  canSelectFinancialPartnership?: boolean
   /** DEV-02.1: parceria selecionada (contexto de trabalho), se houver. */
   selectedPartnershipId?: string | null
   onNavigate(route: OscRoute, partnershipId?: string): void
@@ -99,13 +104,17 @@ const LABEL: Record<OscRoute, string> = {
   conferencias: 'Receitas · Conferências administrativas',
   'conferencias-selecao': 'Receitas · Conferências administrativas',
   usuarios: 'Usuários e permissões',
+  'receitas-selecao': 'Receitas',
+  'receitas-contexto': 'Receitas',
+  'receitas-reservada': 'Receitas',
+  invalida: 'Endereço não localizado',
 }
 
 /**
  * Itens da Gestão da OSC; "Usuários e permissões" só para quem tem a competência.
  * Com uma parceria selecionada, "Identificação da parceria" leva a ela (contexto mantido).
  */
-export function OscNavigation({ route, canManagePermissions, canConsultConferences = false, canSelectConferencePartnership = false, selectedPartnershipId = null, onNavigate }: NavigationProps) {
+export function OscNavigation({ route, canManagePermissions, canConsultConferences = false, canSelectConferencePartnership = false, canSelectFinancialPartnership = false, selectedPartnershipId = null, onNavigate }: NavigationProps) {
   const items: { route: OscRoute; icon: ReactNode }[] = [
     { route: 'identificacao', icon: <RecordIcon /> },
     { route: 'parcerias', icon: <LayersIcon /> },
@@ -119,6 +128,8 @@ export function OscNavigation({ route, canManagePermissions, canConsultConferenc
       : []),
     // Administrador: um único item, que leva à seleção contextual (a parceria escolhida abre a rota da parceria).
     ...(canSelectConferencePartnership ? [{ route: 'conferencias-selecao' as const, icon: <LayersIcon /> }] : []),
+    // DEV-REC-E2: entrada financeira própria, que leva ao seletor financeiro (não substitui as Conferências).
+    ...(canSelectFinancialPartnership ? [{ route: 'receitas-selecao' as const, icon: <LayersIcon /> }] : []),
     ...(canManagePermissions ? [{ route: 'usuarios' as const, icon: <UsersIcon /> }] : []),
   ]
   return (
@@ -128,7 +139,11 @@ export function OscNavigation({ route, canManagePermissions, canConsultConferenc
           <button
             type="button"
             className={styles.navItem}
-            aria-current={route === item.route || (item.route === 'conferencias-selecao' && route === 'conferencias') ? 'page' : undefined}
+            aria-current={
+              route === item.route || (item.route === 'conferencias-selecao' && route === 'conferencias') || (item.route === 'receitas-selecao' && isFinancialRoute(route))
+                ? 'page'
+                : undefined
+            }
             onClick={() => onNavigate(item.route, isPartnershipRoute(item.route) ? (selectedPartnershipId ?? undefined) : undefined)}
           >
             {item.icon}

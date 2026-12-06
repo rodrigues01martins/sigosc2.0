@@ -8,7 +8,24 @@ import { useCallback, useMemo, useSyncExternalStore } from 'react'
  * da parceria é SEMPRE consultado sob a OSC ativa (as Security Rules decidem).
  */
 export const OSC_ROUTES = ['identificacao', 'parcerias', 'usuarios'] as const
-export type OscRoute = (typeof OSC_ROUTES)[number] | 'parceria' | 'plano' | 'indicadores' | 'conferencias' | 'conferencias-selecao'
+export type OscRoute =
+  | (typeof OSC_ROUTES)[number] | 'parceria' | 'plano' | 'indicadores' | 'conferencias' | 'conferencias-selecao'
+  | FinancialRoute | 'invalida'
+
+/**
+ * DEV-REC-E2 (DEC-REC-TEC-002/B) — rotas financeiras PRÓPRIAS:
+ * - `#/receitas` → `receitas-selecao` (seletor financeiro contextual);
+ * - `#/parcerias/{id}/receitas` → `receitas-contexto` (página contextual transitória);
+ * - `#/parcerias/{id}/receitas/nova` e `#/parcerias/{id}/receitas/{receitaId}` → `receitas-reservada`
+ *   (indisponíveis até as Entregas 4 e 3; nada é consultado).
+ * A rota NÃO concede acesso: a competência financeira e a parceria são revalidadas pela página.
+ */
+export const FINANCIAL_ROUTES = ['receitas-selecao', 'receitas-contexto', 'receitas-reservada'] as const
+export type FinancialRoute = (typeof FINANCIAL_ROUTES)[number]
+export const isFinancialRoute = (r: OscRoute): r is FinancialRoute => (FINANCIAL_ROUTES as readonly string[]).includes(r)
+export const FINANCIAL_SELECTION_HASH = 'receitas'
+/** Identificador sintaticamente válido (mesmo contrato do Serviço Contextual Financeiro). */
+const FINANCIAL_ID = /^[A-Za-z0-9_-]{1,128}$/
 
 /**
  * DEV-R02-M01-P03-C01 (DEC-UI-CONF-007/B): `#/receitas/conferencias` — ponto de SELEÇÃO contextual da parceria
@@ -38,6 +55,8 @@ export interface OscLocation {
   readonly partnershipId: string | null
   /** Somente na rota `conferencias`. */
   readonly conference?: ConferenceLocation
+  /** Somente em `receitas-reservada`: funcionalidade futura indicada pela URL (nunca consultada). */
+  readonly reserved?: 'nova' | 'detalhe'
 }
 
 const RPC = 'rpc_[0-9a-f]{64}'
@@ -70,41 +89,49 @@ function readHash(): string {
   return globalThis.location?.hash.replace(/^#\/?/, '') ?? ''
 }
 
+const decodeId = (raw: string) => {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Precedência OBRIGATÓRIA (DEV-REC-E2 §5.1): 1) seletor das Conferências; 2) rotas completas das Conferências;
+ * 3) seletor financeiro; 4) contexto financeiro da parceria; 5) rotas financeiras futuras (reservadas);
+ * 6) rotas gerais; 7) endereço inválido (`invalida`, nunca convertido silenciosamente em `identificacao`).
+ */
 export function parseLocation(hash: string): OscLocation {
+  // 1–2. Conferências Administrativas (inalteradas).
   if (hash === CONFERENCE_SELECTION_HASH) return { route: 'conferencias-selecao', partnershipId: null }
   const conferences = /^parcerias\/([^/]+)\/receitas\/conferencias(\/.*)?$/.exec(hash)
   if (conferences) {
-    let id: string
-    try {
-      id = decodeURIComponent(conferences[1] as string)
-    } catch {
-      id = ''
-    }
-    return { route: 'conferencias', partnershipId: id, conference: parseConferenceSuffix(conferences[2] ?? '') }
+    return { route: 'conferencias', partnershipId: decodeId(conferences[1] as string), conference: parseConferenceSuffix(conferences[2] ?? '') }
   }
-  // DEV-02.2: `#/parcerias/{id}/plano` — Plano de Trabalho (PAG-OSC05); DEV-02.4: `/indicadores` (PAG-OSC08).
+  // 3. Seletor financeiro (somente o endereço exato; `receitas/…` desconhecido é inválido).
+  if (hash === FINANCIAL_SELECTION_HASH) return { route: 'receitas-selecao', partnershipId: null }
+  if (hash.startsWith(FINANCIAL_SELECTION_HASH + '/')) return { route: 'invalida', partnershipId: null }
+  // 4–5. Contexto financeiro e rotas futuras: identificador sintaticamente validado (malformado → inválido).
+  const financial = /^parcerias\/([^/]+)\/receitas(?:\/([^/]+))?$/.exec(hash)
+  if (financial || /^parcerias\/[^/]+\/receitas\//.test(hash)) {
+    const id = financial ? decodeId(financial[1] as string) : ''
+    if (!financial || !FINANCIAL_ID.test(id)) return { route: 'invalida', partnershipId: null }
+    const sub = financial[2]
+    if (sub === undefined) return { route: 'receitas-contexto', partnershipId: id }
+    if (sub === 'nova') return { route: 'receitas-reservada', partnershipId: id, reserved: 'nova' }
+    if (FINANCIAL_ID.test(sub)) return { route: 'receitas-reservada', partnershipId: id, reserved: 'detalhe' }
+    return { route: 'invalida', partnershipId: null }
+  }
+  // 6. Rotas gerais. DEV-02.2: `#/parcerias/{id}/plano` (PAG-OSC05); DEV-02.4: `/indicadores` (PAG-OSC08).
   const plan = /^parcerias\/([^/]+)\/(plano|indicadores)$/.exec(hash)
-  if (plan) {
-    let id: string
-    try {
-      id = decodeURIComponent(plan[1] as string)
-    } catch {
-      id = ''
-    }
-    return { route: plan[2] as 'plano' | 'indicadores', partnershipId: id }
-  }
+  if (plan) return { route: plan[2] as 'plano' | 'indicadores', partnershipId: decodeId(plan[1] as string) }
   const detail = /^parcerias\/([^/]+)$/.exec(hash)
-  if (detail) {
-    let id: string
-    try {
-      id = decodeURIComponent(detail[1] as string)
-    } catch {
-      id = ''
-    }
-    return { route: 'parceria', partnershipId: id }
-  }
-  const route = (OSC_ROUTES as readonly string[]).includes(hash) ? (hash as OscRoute) : 'identificacao'
-  return { route, partnershipId: null }
+  if (detail) return { route: 'parceria', partnershipId: decodeId(detail[1] as string) }
+  if (hash === '') return { route: 'identificacao', partnershipId: null }
+  if ((OSC_ROUTES as readonly string[]).includes(hash)) return { route: hash as OscRoute, partnershipId: null }
+  // 7. Endereço inválido: resposta neutra (nada é consultado).
+  return { route: 'invalida', partnershipId: null }
 }
 
 function subscribe(listener: () => void) {
@@ -117,7 +144,13 @@ export function useOscRoute(): [OscLocation, (route: OscRoute, partnershipId?: s
   const location = useMemo(() => parseLocation(hash), [hash])
   const navigate = useCallback((next: OscRoute, partnershipId?: string, conference?: ConferenceLocation) => {
     const target =
-      next === 'conferencias' && partnershipId
+      next === 'receitas-selecao'
+        ? FINANCIAL_SELECTION_HASH
+        : next === 'receitas-contexto' || next === 'receitas-reservada'
+          ? partnershipId ? `parcerias/${encodeURIComponent(partnershipId)}/receitas` : FINANCIAL_SELECTION_HASH
+          : next === 'invalida'
+            ? 'identificacao'
+            : next === 'conferencias' && partnershipId
         ? `parcerias/${encodeURIComponent(partnershipId)}/receitas/conferencias${conferenceSuffix(conference ?? { kind: 'list' })}`
         : isPartnershipRoute(next) && partnershipId
         ? `parcerias/${encodeURIComponent(partnershipId)}${next === 'parceria' ? '' : `/${next}`}`

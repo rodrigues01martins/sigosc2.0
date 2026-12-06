@@ -4,7 +4,7 @@ import ds from '../../components/ds/ds.module.css'
 import { APP_INFO } from '../../config/app.ts'
 import { useAuthActions, useAuthState } from '../../hooks/useAuth.ts'
 import { authorizationContextFor, decide } from '../../hooks/useAuthorization.ts'
-import { isPartnershipRoute, useOscRoute } from '../../hooks/useOscRoute.ts'
+import { isFinancialRoute, isPartnershipRoute, useOscRoute } from '../../hooks/useOscRoute.ts'
 import { useActiveMembership, useOrganizationActions, useOrganizationState } from '../../hooks/useOrganization.ts'
 import shellStyles from '../../layouts/OscShell.module.css'
 import { OscShell } from '../../layouts/OscShell.tsx'
@@ -22,6 +22,9 @@ import { conferenceUiAccess } from './revenues/conferenceAccess.ts'
 import { ConferencePartnershipPicker } from './revenues/ConferencePartnershipPicker.tsx'
 import { ConferencesPage } from './revenues/ConferencesPage.tsx'
 import { decideConferenceContextAccess } from '../../domain/revenuePlanContext.ts'
+import { decideFinancialPartnershipContextAccess } from '../../domain/financialPartnershipContext.ts'
+import { FinancialPartnershipContextPage } from './revenues/FinancialPartnershipContextPage.tsx'
+import { FinancialPartnershipPicker } from './revenues/FinancialPartnershipPicker.tsx'
 import { WorkPlanPage } from './workPlans/WorkPlanPage.tsx'
 import { UsersPermissionsPage } from './UsersPermissionsPage.tsx'
 
@@ -41,6 +44,9 @@ export function OscWorkspace({ environmentLabel }: { environmentLabel: string })
   const { route } = location
   // DEV-02.1 — parceria selecionada (contexto de trabalho), SEMPRE vinculada à OSC em que foi escolhida.
   const [selection, setSelection] = useState<{ oscId: string; id: string; title: string; status: string } | null>(null)
+  // DEV-REC-E2 — seleção financeira (DEC-REC-TEC-004/B: em memória), vinculada a usuário + OSC + parceria e
+  // INDEPENDENTE da seleção geral de Parcerias acima. Nada é persistido (sem storage nem Firestore).
+  const [financialSelection, setFinancialSelection] = useState<{ uid: string; oscId: string; id: string } | null>(null)
   const [signingOut, setSigningOut] = useState(false)
   const [signOutError, setSignOutError] = useState(false)
 
@@ -110,7 +116,11 @@ export function OscWorkspace({ environmentLabel }: { environmentLabel: string })
           onSelect={(oscId) => {
             // Troca de OSC: a parceria anterior é descartada e a navegação volta à lista (MT-3).
             setSelection(null)
+            // DEV-REC-E2: a seleção financeira também é descartada; rotas financeiras voltam ao seletor financeiro,
+            // que reavalia a competência na OSC efetivamente ativa (troca malsucedida não exibe a pretendida).
+            setFinancialSelection(null)
             if (isPartnershipRoute(route)) navigate('parcerias')
+            else if (isFinancialRoute(route)) navigate('receitas-selecao')
             void select(oscId)
           }}
         />
@@ -131,6 +141,9 @@ export function OscWorkspace({ environmentLabel }: { environmentLabel: string })
           const canManage = decide(context, { kind: 'list-members' }).allowed
           // Seleção de outra OSC nunca é exibida nem reutilizada (isolamento Multi-Tenant).
           const selected = selection?.oscId === active.oscId ? selection : null
+          const uid = user?.uid ?? null
+          const financialSelected =
+            financialSelection && financialSelection.uid === uid && financialSelection.oscId === active.oscId ? financialSelection : null
           const partnershipLabel = selected ? `Parceria: ${selected.title} · ${selected.status}` : 'Parceria: não selecionada'
           const choose = (p: Partnership) => {
             setSelection({ oscId: p.oscId, id: p.id, title: partnershipTitle(p), status: administrativeStatusLabel(p.administrativeStatus) })
@@ -142,6 +155,7 @@ export function OscWorkspace({ environmentLabel }: { environmentLabel: string })
               canManagePermissions={canManage}
               canConsultConferences={conferenceUiAccess(context).consult}
               canSelectConferencePartnership={decideConferenceContextAccess(context).allowed}
+              canSelectFinancialPartnership={decideFinancialPartnershipContextAccess(context).allowed}
               selectedPartnershipId={selected?.id ?? null}
               onNavigate={navigate}
             />
@@ -230,6 +244,40 @@ export function OscWorkspace({ environmentLabel }: { environmentLabel: string })
                 oscName={active.organization.name}
                 onSelect={(p) => navigate('conferencias', p.id)}
               />
+            ) : route === 'receitas-selecao' ? (
+              <FinancialPartnershipPicker
+                key={`${uid ?? ''}:${active.oscId}`}
+                context={context}
+                oscName={active.organization.name}
+                selectedId={financialSelected?.id ?? null}
+                onSelect={(p) => {
+                  if (uid) setFinancialSelection({ uid, oscId: active.oscId, id: p.id })
+                  navigate('receitas-contexto', p.id)
+                }}
+              />
+            ) : route === 'receitas-contexto' || route === 'receitas-reservada' ? (
+              <FinancialPartnershipContextPage
+                key={`${uid ?? ''}:${active.oscId}:${location.partnershipId ?? ''}:${location.reserved ?? ''}`}
+                context={context}
+                oscName={active.organization.name}
+                partnershipId={location.partnershipId ?? ''}
+                reserved={location.reserved}
+                onResolved={(p) => {
+                  if (uid && financialSelected?.id !== p.id) setFinancialSelection({ uid, oscId: active.oscId, id: p.id })
+                }}
+                onBack={() => navigate('receitas-selecao')}
+              />
+            ) : route === 'invalida' ? (
+              <div className={ds.stack}>
+                <p className={ds.error} role="alert">
+                  Endereço não localizado na Gestão da OSC. Nenhuma informação foi consultada.
+                </p>
+                <span>
+                  <button type="button" className={ds.secondary} onClick={() => navigate('identificacao')}>
+                    Ir para a Identificação da OSC
+                  </button>
+                </span>
+              </div>
             ) : route === 'usuarios' ? (
               canManage ? (
                 <UsersPermissionsPage context={context} oscName={active.organization.name} partnershipName={selected?.title ?? null} />

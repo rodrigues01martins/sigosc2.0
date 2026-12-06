@@ -31,4 +31,9 @@ export const PAGE_META = {
     description: 'Execução Financeira › Receitas: selecione a parceria para consultar ou registrar conferências.',
   },
   usuarios: { title: 'Usuários e Permissões', description: 'Administração de vínculos e permissões no nível da OSC' },
+  // DEV-REC-E2 — navegação financeira (DEC-REC-NAV-001/B e 002/B).
+  'receitas-selecao': { title: 'Receitas', description: 'Execução Financeira › Receitas: selecione a parceria para o contexto financeiro.' },
+  'receitas-contexto': { title: 'Receitas', description: 'Execução Financeira › Receitas: contexto financeiro da parceria selecionada.' },
+  'receitas-reservada': { title: 'Receitas', description: 'Execução Financeira › Receitas: funcionalidade ainda não disponível.' },
+  invalida: { title: 'Endereço não localizado', description: 'O endereço informado não corresponde a uma página da Gestão da OSC.' },
 } as const

@@ -11,6 +11,8 @@ import { PartnershipsProvider } from '../../src/components/PartnershipsProvider.
 import { PermissionsApiProvider } from '../../src/components/PermissionsApiProvider.tsx'
 import { RevenuePlanConferencesProvider } from '../../src/components/RevenuePlanConferencesProvider.tsx'
 import { RevenuePlanContextProvider } from '../../src/components/RevenuePlanContextProvider.tsx'
+import { FinancialPartnershipContextProvider } from '../../src/components/FinancialPartnershipContextProvider.tsx'
+import type { FinancialPartnershipContextApi } from '../../src/services/financialPartnershipContext/types.ts'
 import type { RevenuePlanContextApi } from '../../src/services/revenuePlanContext/types.ts'
 import type { RevenuePlanConferencesApi } from '../../src/services/revenuePlanConferences/types.ts'
 import { WorkPlansProvider } from '../../src/components/WorkPlansProvider.tsx'
@@ -51,14 +53,17 @@ export interface RenderOptions {
   conferences?: RevenuePlanConferencesApi
   /** DEV-R02-M01-P03-C01: consultas contextuais (padrão: falha fechada, nenhuma rede). */
   revenueContext?: RevenuePlanContextApi
+  /** DEV-REC-E2: Serviço Contextual Financeiro (padrão: falha fechada, nenhuma rede). */
+  financialContext?: FinancialPartnershipContextApi
 }
 
 
-export function renderOscApp(user: TestUser, { suspendAlfa = false, forge, storage = createMemorySelectionStorage(), prepare, partnerships, pageSize, workPlans, conferences: conferencesOption, revenueContext: contextOption }: RenderOptions = {}) {
+export function renderOscApp(user: TestUser, { suspendAlfa = false, forge, storage = createMemorySelectionStorage(), prepare, partnerships, pageSize, workPlans, conferences: conferencesOption, revenueContext: contextOption, financialContext: financialOption }: RenderOptions = {}) {
   // Padrão: falha fechada, nenhuma rede.
   const unavailable = async () => ({ ok: false as const, error: 'unavailable' as const, status: null })
   const conferences: RevenuePlanConferencesApi = conferencesOption ?? { list: unavailable, get: unavailable, create: unavailable, update: unavailable, finalize: unavailable }
   const revenueContext: RevenuePlanContextApi = contextOption ?? { partnerships: unavailable, versions: unavailable }
+  const financialContext: FinancialPartnershipContextApi = financialOption ?? { partnerships: unavailable }
   const fakeAuth = createFakeAuthSdk({ accounts: Object.values(ALL_USERS).map((u) => ({ ...u })), persistedUser: { ...user } })
   const authService = createAuthService(fakeAuth.auth, fakeAuth.sdk)
   const authStore = createAuthStore(authService)
@@ -105,7 +110,9 @@ export function renderOscApp(user: TestUser, { suspendAlfa = false, forge, stora
               <WorkPlansProvider value={workPlanDependencies}>
                 <RevenuePlanConferencesProvider api={conferences}>
                   <RevenuePlanContextProvider api={revenueContext}>
-                    <AuthGate environment="test" />
+                    <FinancialPartnershipContextProvider api={financialContext}>
+                      <AuthGate environment="test" />
+                    </FinancialPartnershipContextProvider>
                   </RevenuePlanContextProvider>
                 </RevenuePlanConferencesProvider>
               </WorkPlansProvider>
