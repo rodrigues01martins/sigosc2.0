@@ -4,6 +4,7 @@ import { FinancialPartnershipContextProvider } from './components/FinancialPartn
 import { OrganizationProvider } from './components/OrganizationProvider.tsx'
 import { PartnershipsProvider } from './components/PartnershipsProvider.tsx'
 import { PermissionsApiProvider } from './components/PermissionsApiProvider.tsx'
+import { RevenuesProvider } from './components/RevenuesProvider.tsx'
 import { RevenuePlanConferencesProvider } from './components/RevenuePlanConferencesProvider.tsx'
 import { RevenuePlanContextProvider } from './components/RevenuePlanContextProvider.tsx'
 import { WorkPlansProvider } from './components/WorkPlansProvider.tsx'
@@ -16,6 +17,7 @@ import { getPartnershipDependencies } from './services/partnerships/index.ts'
 import { getPermissionsApi } from './services/permissions/index.ts'
 import { getRevenuePlanConferencesApi } from './services/revenuePlanConferences/index.ts'
 import { getRevenuePlanContextApi } from './services/revenuePlanContext/index.ts'
+import { getRevenuesApi } from './services/revenues/index.ts'
 import { getWorkPlanDependencies } from './services/workPlans/index.ts'
 
 /** Dependências reais (criadas uma única vez por carregamento). */
@@ -27,6 +29,7 @@ const workPlans = getWorkPlanDependencies()
 const revenuePlanConferences = getRevenuePlanConferencesApi()
 const revenuePlanContext = getRevenuePlanContextApi()
 const financialPartnershipContext = getFinancialPartnershipContextApi()
+const revenues = getRevenuesApi()
 
 function App() {
   return (
@@ -38,7 +41,9 @@ function App() {
               <RevenuePlanConferencesProvider api={revenuePlanConferences}>
                 <RevenuePlanContextProvider api={revenuePlanContext}>
                   <FinancialPartnershipContextProvider api={financialPartnershipContext}>
-                    <AuthGate environment={environmentValidation.environment} />
+                    <RevenuesProvider api={revenues}>
+                      <AuthGate environment={environmentValidation.environment} />
+                    </RevenuesProvider>
                   </FinancialPartnershipContextProvider>
                 </RevenuePlanContextProvider>
               </RevenuePlanConferencesProvider>

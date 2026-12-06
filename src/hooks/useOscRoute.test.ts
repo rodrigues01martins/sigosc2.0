@@ -15,9 +15,10 @@ test('E2-14 — precedência: conferências antes das rotas financeiras; sem col
   assert.deepEqual(parseLocation('parcerias/p1/receitas'), { route: 'receitas-contexto', partnershipId: 'p1' })
 })
 
-test('Rotas futuras reservadas: `nova` (E4) e `{receitaId}` (E3) nunca são identificadores genéricos', () => {
+test('REG-E3-04 — `nova` permanece reservada (E4) e nunca é identificador de receita; `{receitaId}` é o detalhe (E3)', () => {
   assert.deepEqual(parseLocation('parcerias/p1/receitas/nova'), { route: 'receitas-reservada', partnershipId: 'p1', reserved: 'nova' })
-  assert.deepEqual(parseLocation('parcerias/p1/receitas/rec_123'), { route: 'receitas-reservada', partnershipId: 'p1', reserved: 'detalhe' })
+  assert.deepEqual(parseLocation('parcerias/p1/receitas/rec_123'), { route: 'receitas-detalhe', partnershipId: 'p1', revenueId: 'rec_123' })
+  assert.deepEqual(parseLocation('parcerias/p1/receitas/conferencias'), { route: 'conferencias', partnershipId: 'p1', conference: { kind: 'list' } })
 })
 
 test('Endereços inválidos: identificador malformado, sufixos e rotas desconhecidas → `invalida` (sem conversão silenciosa)', () => {

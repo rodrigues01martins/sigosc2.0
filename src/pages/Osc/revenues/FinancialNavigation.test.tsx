@@ -160,29 +160,27 @@ describe('Página contextual e URL direta (§8)', () => {
     expect(document.body.textContent).not.toContain('Termo de Colaboração 06/2026')
   })
 
-  it('Competências na página: view → só consulta futura; edit → só cadastro futuro; nada de E3/E4 (E2-18)', async () => {
+  it('Competências na página (atualizado na DEV-REC-E3): view → consulta; edit → sem consulta, cadastro futuro; nada de E4 (E2-18)', async () => {
     go(`#/parcerias/${P}/receitas`, operator(['financial.view'], { financialContext: fakeFinancialContext().api }))
-    expect(await screen.findByText(/Consulta de receitas desta parceria: será disponibilizada em etapa futura/)).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Receitas da parceria' })).toBeTruthy()
     expect(screen.queryByText(/Cadastro de receitas desta parceria/)).toBeNull()
     cleanup()
     go(`#/parcerias/${P}/receitas`, operator(['financial.edit'], { financialContext: fakeFinancialContext().api }))
     expect(await screen.findByText(/Cadastro de receitas desta parceria: será disponibilizado em etapa futura/)).toBeTruthy()
-    expect(screen.queryByText(/Consulta de receitas desta parceria/)).toBeNull()
-    // Nenhuma listagem, filtro, formulário, valor ou ação de cadastro.
+    expect(screen.getByText('Consulta de receitas: exige a permissão financial.view nesta OSC.')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Receitas da parceria' })).toBeNull()
+    // Nenhuma listagem, filtro, formulário, valor ou ação de cadastro para quem só tem financial.edit.
     expect(screen.queryByRole('table')).toBeNull()
     expect(screen.queryByRole('textbox')).toBeNull()
-    expect(screen.queryByRole('combobox', { name: /filtro|período/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /nova receita|cadastrar|registrar|salvar/i })).toBeNull()
     expect(document.body.textContent).not.toMatch(/R\$|saldo|banc/i)
   })
 
-  it('E2-18 — rotas reservadas `nova` e `{receitaId}` ficam indisponíveis, sem formulário nem consulta de receitas', async () => {
-    go(`#/parcerias/${P}/receitas/nova`, operator(['financial.edit'], { financialContext: fakeFinancialContext().api }))
+  it('E2-18 (atualizado na DEV-REC-E3) — `nova` continua reservada, sem formulário nem consulta', async () => {
+    go(`#/parcerias/${P}/receitas/nova`, operator(['financial.view', 'financial.edit'], { financialContext: fakeFinancialContext().api }))
     expect(await screen.findByText(/O cadastro de receitas ainda não está disponível nesta versão/)).toBeTruthy()
     expect(screen.queryByRole('textbox')).toBeNull()
-    cleanup()
-    go(`#/parcerias/${P}/receitas/rec_0001`, operator(['financial.view'], { financialContext: fakeFinancialContext().api }))
-    expect(await screen.findByText(/O detalhamento de receitas ainda não está disponível nesta versão/)).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Receitas da parceria' })).toBeNull()
   })
 
   it('Endereço inválido ou identificador malformado: resposta neutra, sem conversão para a Identificação e sem consulta', async () => {
@@ -288,7 +286,7 @@ describe('Suspensão, histórico, acessibilidade e regressão', () => {
     expect(fin.calls).toEqual([])
     cleanup()
     go(`#/parcerias/${P}/receitas`, admin(['financial.view', 'financial.edit'], { suspendAlfa: true, financialContext: fakeFinancialContext().api }))
-    expect(await screen.findByText(/Consulta de receitas desta parceria/)).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Receitas da parceria' })).toBeTruthy() // consulta do administrador
     expect(screen.queryByText(/Cadastro de receitas desta parceria/)).toBeNull() // edit bloqueado pela suspensão
   })
 

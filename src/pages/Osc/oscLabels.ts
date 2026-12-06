@@ -34,6 +34,7 @@ export const PAGE_META = {
   // DEV-REC-E2 — navegação financeira (DEC-REC-NAV-001/B e 002/B).
   'receitas-selecao': { title: 'Receitas', description: 'Execução Financeira › Receitas: selecione a parceria para o contexto financeiro.' },
   'receitas-contexto': { title: 'Receitas', description: 'Execução Financeira › Receitas: contexto financeiro da parceria selecionada.' },
+  'receitas-detalhe': { title: 'Receitas', description: 'Execução Financeira › Receitas: consulta da receita.' },
   'receitas-reservada': { title: 'Receitas', description: 'Execução Financeira › Receitas: funcionalidade ainda não disponível.' },
   invalida: { title: 'Endereço não localizado', description: 'O endereço informado não corresponde a uma página da Gestão da OSC.' },
 } as const

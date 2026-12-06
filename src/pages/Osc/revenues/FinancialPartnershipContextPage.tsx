@@ -6,6 +6,8 @@ import type { AuthorizationContext } from '../../../domain/authorization.ts'
 import { administrativeStatusLabel, allowsNewOperationalRecords } from '../../../domain/partnerships.ts'
 import type { FinancialContextPartnership } from '../../../services/financialPartnershipContext/types.ts'
 import styles from './Conferences.module.css'
+import { RevenueConsultationPage } from './RevenueConsultationPage.tsx'
+import { RevenueDetail } from './RevenueDetail.tsx'
 import { financialDenialText, financialFailureText, useFinancialRelation } from './financialPartnershipContextShared.ts'
 
 interface Props {
@@ -13,10 +15,15 @@ interface Props {
   oscName: string
   /** Identificador bruto da URL: só é exibido algo depois de confirmado na relação autorizada. */
   partnershipId: string
-  /** `receitas-reservada`: funcionalidade futura indicada pela URL (nunca consultada nem simulada). */
-  reserved?: 'nova' | 'detalhe'
+  /** `receitas-reservada`: cadastro (Entrega 4) indicado pela URL (nunca consultado nem simulado). */
+  reserved?: 'nova'
+  /** DEV-REC-E3 — `receitas-detalhe`: receita a consultar (somente após a parceria ser confirmada). */
+  revenueId?: string
   onResolved?(partnership: FinancialContextPartnership): void
   onBack(): void
+  /** DEV-REC-E3: abre o detalhe da receita / volta à listagem da parceria. */
+  onOpenRevenue?(revenueId: string): void
+  onOpenList?(): void
 }
 
 /**
@@ -25,7 +32,7 @@ interface Props {
  * de que a parceria pertence a ela → só então a identificação. Não apresenta receitas, saldos, valores,
  * dados bancários nem dados do Plano, e não concede competências: consulta (E3) e cadastro (E4) ainda não existem.
  */
-export function FinancialPartnershipContextPage({ context, oscName, partnershipId, reserved, onResolved, onBack }: Props) {
+export function FinancialPartnershipContextPage({ context, oscName, partnershipId, reserved, revenueId, onResolved, onBack, onOpenRevenue, onOpenList }: Props) {
   const { decision, result, retry } = useFinancialRelation(context, `contexto:${partnershipId}`)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const found = result?.ok ? (result.items.find((p) => p.id === partnershipId) ?? null) : null
@@ -79,6 +86,9 @@ export function FinancialPartnershipContextPage({ context, oscName, partnershipI
         {back}
       </div>
     )
+  } else if (revenueId) {
+    // DEV-REC-E3: detalhe somente depois de confirmada a parceria na relação autorizada (acesso direto por URL).
+    body = <RevenueDetail key={revenueId} context={context} partnershipId={found.id} revenueId={revenueId} onBack={() => onOpenList?.()} />
   } else {
     body = (
       <div className={ds.stack}>
@@ -96,18 +106,21 @@ export function FinancialPartnershipContextPage({ context, oscName, partnershipI
             </div>
           </dl>
         </section>
+        {reserved ? (
+          <p className={ds.warning} role="note">
+            O cadastro de receitas ainda não está disponível nesta versão. Nenhuma informação foi consultada.
+          </p>
+        ) : null}
+        {/* DEV-REC-E3: consulta SOMENTE com financial.view (o contexto obtido por financial.edit não a concede). */}
+        {!reserved && decision.viaConsult ? (
+          <RevenueConsultationPage context={context} partnershipId={found.id} onOpenDetail={(id) => onOpenRevenue?.(id)} />
+        ) : null}
         <section className={ds.card} aria-labelledby="fin-disponibilidade">
           <h3 id="fin-disponibilidade" className={ds.cardTitle}>
             Disponibilidade
           </h3>
-          {reserved ? (
-            <p className={ds.warning} role="note">
-              {reserved === 'nova' ? 'O cadastro de receitas' : 'O detalhamento de receitas'} ainda não está disponível nesta versão. Nenhuma informação
-              foi consultada.
-            </p>
-          ) : null}
           <ul>
-            {decision.viaConsult ? <li>Consulta de receitas desta parceria: será disponibilizada em etapa futura.</li> : null}
+            {decision.viaConsult ? null : <li>Consulta de receitas: exige a permissão financial.view nesta OSC.</li>}
             {decision.viaOperate ? <li>Cadastro de receitas desta parceria: será disponibilizado em etapa futura.</li> : null}
           </ul>
           <p className={ds.muted}>A seleção da parceria define apenas o contexto financeiro: não concede outras competências.</p>
@@ -129,11 +142,22 @@ export function FinancialPartnershipContextPage({ context, oscName, partnershipI
               Receitas
             </button>
           </li>
-          <li aria-current="page">Contexto da parceria</li>
+          {revenueId ? (
+            <>
+              <li>
+                <button type="button" onClick={() => onOpenList?.()}>
+                  Contexto da parceria
+                </button>
+              </li>
+              <li aria-current="page">Receita</li>
+            </>
+          ) : (
+            <li aria-current="page">Contexto da parceria</li>
+          )}
         </ol>
       </nav>
       <h2 ref={headingRef} tabIndex={-1} className={`${ds.sectionTitle} ${styles.screenTitle}`}>
-        Contexto financeiro da parceria
+        {revenueId ? 'Consulta da receita' : 'Contexto financeiro da parceria'}
       </h2>
       {body}
     </div>

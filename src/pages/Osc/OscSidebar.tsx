@@ -106,6 +106,7 @@ const LABEL: Record<OscRoute, string> = {
   usuarios: 'Usuários e permissões',
   'receitas-selecao': 'Receitas',
   'receitas-contexto': 'Receitas',
+  'receitas-detalhe': 'Receitas',
   'receitas-reservada': 'Receitas',
   invalida: 'Endereço não localizado',
 }

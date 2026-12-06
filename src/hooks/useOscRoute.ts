@@ -16,11 +16,11 @@ export type OscRoute =
  * DEV-REC-E2 (DEC-REC-TEC-002/B) — rotas financeiras PRÓPRIAS:
  * - `#/receitas` → `receitas-selecao` (seletor financeiro contextual);
  * - `#/parcerias/{id}/receitas` → `receitas-contexto` (página contextual transitória);
- * - `#/parcerias/{id}/receitas/nova` e `#/parcerias/{id}/receitas/{receitaId}` → `receitas-reservada`
- *   (indisponíveis até as Entregas 4 e 3; nada é consultado).
+ * - `#/parcerias/{id}/receitas/{receitaId}` → `receitas-detalhe` (DEV-REC-E3: consulta individual da receita);
+ * - `#/parcerias/{id}/receitas/nova` → `receitas-reservada` (indisponível até a Entrega 4; nada é consultado).
  * A rota NÃO concede acesso: a competência financeira e a parceria são revalidadas pela página.
  */
-export const FINANCIAL_ROUTES = ['receitas-selecao', 'receitas-contexto', 'receitas-reservada'] as const
+export const FINANCIAL_ROUTES = ['receitas-selecao', 'receitas-contexto', 'receitas-detalhe', 'receitas-reservada'] as const
 export type FinancialRoute = (typeof FINANCIAL_ROUTES)[number]
 export const isFinancialRoute = (r: OscRoute): r is FinancialRoute => (FINANCIAL_ROUTES as readonly string[]).includes(r)
 export const FINANCIAL_SELECTION_HASH = 'receitas'
@@ -56,7 +56,9 @@ export interface OscLocation {
   /** Somente na rota `conferencias`. */
   readonly conference?: ConferenceLocation
   /** Somente em `receitas-reservada`: funcionalidade futura indicada pela URL (nunca consultada). */
-  readonly reserved?: 'nova' | 'detalhe'
+  readonly reserved?: 'nova'
+  /** Somente em `receitas-detalhe`: identificador sintaticamente válido (o servidor confirma o vínculo). */
+  readonly revenueId?: string
 }
 
 const RPC = 'rpc_[0-9a-f]{64}'
@@ -120,7 +122,7 @@ export function parseLocation(hash: string): OscLocation {
     const sub = financial[2]
     if (sub === undefined) return { route: 'receitas-contexto', partnershipId: id }
     if (sub === 'nova') return { route: 'receitas-reservada', partnershipId: id, reserved: 'nova' }
-    if (FINANCIAL_ID.test(sub)) return { route: 'receitas-reservada', partnershipId: id, reserved: 'detalhe' }
+    if (FINANCIAL_ID.test(sub)) return { route: 'receitas-detalhe', partnershipId: id, revenueId: sub }
     return { route: 'invalida', partnershipId: null }
   }
   // 6. Rotas gerais. DEV-02.2: `#/parcerias/{id}/plano` (PAG-OSC05); DEV-02.4: `/indicadores` (PAG-OSC08).
@@ -139,14 +141,16 @@ function subscribe(listener: () => void) {
   return () => globalThis.removeEventListener?.('hashchange', listener)
 }
 
-export function useOscRoute(): [OscLocation, (route: OscRoute, partnershipId?: string, conference?: ConferenceLocation) => void] {
+export function useOscRoute(): [OscLocation, (route: OscRoute, partnershipId?: string, conference?: ConferenceLocation, revenueId?: string) => void] {
   const hash = useSyncExternalStore(subscribe, readHash, () => '')
   const location = useMemo(() => parseLocation(hash), [hash])
-  const navigate = useCallback((next: OscRoute, partnershipId?: string, conference?: ConferenceLocation) => {
+  const navigate = useCallback((next: OscRoute, partnershipId?: string, conference?: ConferenceLocation, revenueId?: string) => {
     const target =
       next === 'receitas-selecao'
         ? FINANCIAL_SELECTION_HASH
-        : next === 'receitas-contexto' || next === 'receitas-reservada'
+        : next === 'receitas-detalhe' && partnershipId && revenueId
+          ? `parcerias/${encodeURIComponent(partnershipId)}/receitas/${encodeURIComponent(revenueId)}`
+        : next === 'receitas-contexto' || next === 'receitas-reservada' || next === 'receitas-detalhe'
           ? partnershipId ? `parcerias/${encodeURIComponent(partnershipId)}/receitas` : FINANCIAL_SELECTION_HASH
           : next === 'invalida'
             ? 'identificacao'

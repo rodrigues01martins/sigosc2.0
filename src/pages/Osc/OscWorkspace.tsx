@@ -255,13 +255,16 @@ export function OscWorkspace({ environmentLabel }: { environmentLabel: string })
                   navigate('receitas-contexto', p.id)
                 }}
               />
-            ) : route === 'receitas-contexto' || route === 'receitas-reservada' ? (
+            ) : route === 'receitas-contexto' || route === 'receitas-reservada' || route === 'receitas-detalhe' ? (
               <FinancialPartnershipContextPage
-                key={`${uid ?? ''}:${active.oscId}:${location.partnershipId ?? ''}:${location.reserved ?? ''}`}
+                key={`${uid ?? ''}:${active.oscId}:${location.partnershipId ?? ''}:${location.reserved ?? ''}:${location.revenueId ?? ''}`}
                 context={context}
                 oscName={active.organization.name}
                 partnershipId={location.partnershipId ?? ''}
                 reserved={location.reserved}
+                revenueId={location.revenueId}
+                onOpenRevenue={(id) => navigate('receitas-detalhe', location.partnershipId ?? '', undefined, id)}
+                onOpenList={() => navigate('receitas-contexto', location.partnershipId ?? '')}
                 onResolved={(p) => {
                   if (uid && financialSelected?.id !== p.id) setFinancialSelection({ uid, oscId: active.oscId, id: p.id })
                 }}
